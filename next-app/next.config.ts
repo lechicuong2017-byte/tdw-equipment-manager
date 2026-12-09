@@ -29,7 +29,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Chạy bằng "node .next/standalone/server.js" trên Hostinger (gói gọn node_modules cần thiết)
   output: "standalone",
-  serverExternalPackages: ["mysql2", "bcryptjs", "nodemailer"],
+  serverExternalPackages: ["mysql2", "bcryptjs", "nodemailer", "exceljs"],
   experimental: {
     serverActions: {
       bodySizeLimit: "30mb",
