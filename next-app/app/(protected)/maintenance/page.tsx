@@ -1,5 +1,11 @@
 import Link from "next/link";
 import { ConfirmAction, ModalTrigger } from "@/components/app-modal";
+import {
+  AutoSubmitSearchInput,
+  AutoSubmitSelect,
+  InstantFilterForm,
+} from "@/components/auto-submit-select";
+import { ListPagination, parsePage } from "@/components/list-pagination";
 import { InteractiveTableRow } from "@/components/interactive-table-row";
 import { MaintenanceForms } from "@/components/maintenance-forms";
 import { MaintenanceLogEditor } from "@/components/maintenance-log-editor";
@@ -30,10 +36,82 @@ function getRelatedAsset(value: RelatedAsset) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-export default async function MaintenancePage() {
+const PLAN_PAGE_SIZE = 15;
+const LOG_PAGE_SIZE = 20;
+
+type SearchParams = {
+  q?: string;
+  department?: string;
+  group?: string;
+  type?: string;
+  year?: string;
+  plan?: string;
+  ppage?: string;
+  lpage?: string;
+};
+
+export default async function MaintenancePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { supabase, access } = await requireAccess();
   const canManage = can(access, "maintenance.manage");
-  const [{ data: assets }, { data: plans }, { data: logs }, { data: settings }] = await Promise.all([
+  const params = await searchParams;
+  const search = String(params.q ?? "").trim().slice(0, 80);
+  const department = String(params.department ?? "");
+  const group = String(params.group ?? "");
+  const type = String(params.type ?? "");
+  const year = /^\d{4}$/.test(String(params.year ?? "")) ? String(params.year) : "";
+  const planFilter = String(params.plan ?? "");
+  const planPage = parsePage(params.ppage);
+  const logPage = parsePage(params.lpage);
+  const hasAssetFilter = Boolean(search || department || group || type);
+  const hasFilter = hasAssetFilter || Boolean(year || planFilter);
+
+  // Lọc theo thiết bị: tìm danh sách thiết bị khớp trước, rồi lọc kế hoạch/nhật ký theo các thiết bị đó.
+  let filteredAssetIds: string[] | null = null;
+  if (hasAssetFilter) {
+    let assetQuery = supabase.from("assets").select("id").limit(5000);
+    if (search) {
+      const safe = search.replace(/[,()%*\\]/g, " ").trim();
+      if (safe) assetQuery = assetQuery.or(`asset_code.ilike.%${safe}%,asset_name.ilike.%${safe}%`);
+    }
+    if (department === "UNASSIGNED") assetQuery = assetQuery.is("department_id", null);
+    else if (department) assetQuery = assetQuery.eq("department_id", department);
+    if (group) assetQuery = assetQuery.eq("asset_group", group);
+    if (type) assetQuery = assetQuery.eq("asset_type", type);
+    const { data: matched } = await assetQuery;
+    filteredAssetIds = (matched ?? []).map((item: { id: string }) => item.id);
+  }
+  const noAssetMatch = filteredAssetIds !== null && filteredAssetIds.length === 0;
+
+  let planListQuery = supabase
+    .from("maintenance_plans")
+    .select("id, batch_id, scope_type, scope_value, asset_id, title, frequency, next_due_date, note, active, repeat_enabled, assets(id, asset_code, asset_name)", { count: "exact" })
+    .order("active", { ascending: false })
+    .order("next_due_date");
+  if (filteredAssetIds) planListQuery = planListQuery.in("asset_id", noAssetMatch ? ["00000000-0000-0000-0000-000000000000"] : filteredAssetIds);
+  if (planFilter && planFilter !== "none") planListQuery = planListQuery.eq("id", planFilter);
+  if (year) planListQuery = planListQuery.gte("next_due_date", `${year}-01-01`).lte("next_due_date", `${year}-12-31`);
+  planListQuery = planListQuery.range((planPage - 1) * PLAN_PAGE_SIZE, planPage * PLAN_PAGE_SIZE - 1);
+
+  let logListQuery = supabase
+    .from("maintenance_logs")
+    .select("id, asset_id, plan_id, maintenance_date, action_type, description, cost, vendor, warranty_months, performed_by, note, assets(id, asset_code, asset_name)", { count: "exact" })
+    .order("maintenance_date", { ascending: false })
+    .order("created_at", { ascending: false });
+  if (filteredAssetIds) logListQuery = logListQuery.in("asset_id", noAssetMatch ? ["00000000-0000-0000-0000-000000000000"] : filteredAssetIds);
+  if (planFilter === "none") logListQuery = logListQuery.is("plan_id", null);
+  else if (planFilter) logListQuery = logListQuery.eq("plan_id", planFilter);
+  if (year) logListQuery = logListQuery.gte("maintenance_date", `${year}-01-01`).lte("maintenance_date", `${year}-12-31`);
+  logListQuery = logListQuery.range((logPage - 1) * LOG_PAGE_SIZE, logPage * LOG_PAGE_SIZE - 1);
+
+  const [
+    { data: assets },
+    { data: allPlans },
+    { data: plans, count: planTotal },
+    { data: logs, count: logTotal },
+    { data: settings },
+    { data: departments },
+    { data: logDates },
+  ] = await Promise.all([
     canManage ? supabase
       .from("assets")
       .select("id, asset_code, asset_name, asset_group, asset_group_label, asset_type, department_legacy_name, departments(name)")
@@ -42,16 +120,12 @@ export default async function MaintenancePage() {
       .limit(500) : Promise.resolve({ data: [] }),
     supabase
       .from("maintenance_plans")
-      .select("id, batch_id, scope_type, scope_value, asset_id, title, frequency, next_due_date, note, active, repeat_enabled, assets(id, asset_code, asset_name)")
+      .select("id, batch_id, scope_type, scope_value, asset_id, title, frequency, next_due_date, active, assets(id, asset_code, asset_name)")
       .order("active", { ascending: false })
       .order("next_due_date")
-      .limit(500),
-    supabase
-      .from("maintenance_logs")
-      .select("id, asset_id, plan_id, maintenance_date, action_type, description, cost, vendor, warranty_months, performed_by, note, assets(id, asset_code, asset_name)")
-      .order("maintenance_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(100),
+      .limit(1000),
+    planListQuery,
+    logListQuery,
     supabase
       .from("settings")
       .select("setting_type,setting_value,display_name")
@@ -59,6 +133,8 @@ export default async function MaintenancePage() {
       .eq("active", true)
       .order("setting_type")
       .order("sort_order"),
+    supabase.from("departments").select("id,name").order("name"),
+    supabase.from("maintenance_logs").select("maintenance_date").limit(10000),
   ]);
 
   const logIds = (logs ?? []).map((log) => log.id);
@@ -85,7 +161,7 @@ export default async function MaintenancePage() {
   const maintenanceTypes = settingRows
     .filter((item) => item.setting_type === "maintenance_type");
   const assetOptionById = new Map(assetOptions.map((asset) => [asset.id, asset]));
-  const planOptions = (plans ?? [])
+  const planOptions = (allPlans ?? [])
     .filter((plan) => plan.active)
     .map((plan) => {
       const asset = assetOptionById.get(plan.asset_id);
@@ -102,7 +178,7 @@ export default async function MaintenancePage() {
         next_due_date: plan.next_due_date,
       };
     });
-  const editPlanOptions = (plans ?? []).map((plan) => ({
+  const editPlanOptions = (allPlans ?? []).map((plan) => ({
     id: plan.id,
     asset_id: plan.asset_id,
     title: plan.title,
@@ -113,9 +189,28 @@ export default async function MaintenancePage() {
   const groupLabels = new Map(assetGroups.map((item) => [item.value, item.label]));
   const typeLabels = new Map(assetTypes.map((item) => [item.value, item.label]));
   const batchSizes = new Map<string, number>();
-  (plans ?? []).forEach((plan) => {
+  (allPlans ?? []).forEach((plan) => {
     batchSizes.set(plan.batch_id, (batchSizes.get(plan.batch_id) ?? 0) + 1);
   });
+  const currentYear = Number(today.slice(0, 4));
+  const yearOptions = [...new Set([
+    currentYear,
+    ...(logDates ?? []).map((item: { maintenance_date: string }) => Number(String(item.maintenance_date).slice(0, 4))),
+  ])].filter((item) => item > 1990).sort((a, b) => b - a);
+  const planFilterOptions = (allPlans ?? []).map((plan) => {
+    const asset = getRelatedAsset(plan.assets);
+    return { id: plan.id, label: `${plan.title}${asset?.asset_code ? ` · ${asset.asset_code}` : ""}${plan.active ? "" : " (tạm dừng)"}` };
+  });
+  const pageParams: Record<string, string | undefined> = {
+    q: search || undefined,
+    department: department || undefined,
+    group: group || undefined,
+    type: type || undefined,
+    year: year || undefined,
+    plan: planFilter || undefined,
+    ppage: planPage > 1 ? String(planPage) : undefined,
+    lpage: logPage > 1 ? String(logPage) : undefined,
+  };
   const maintenanceMediaCountByLog = new Map<string, number>();
   (maintenanceMedia ?? []).forEach((item) => {
     maintenanceMediaCountByLog.set(
@@ -149,14 +244,71 @@ export default async function MaintenancePage() {
         />
       ) : null}
 
+      <section className="panel maint-filter-panel" aria-label="Bộ lọc bảo trì">
+        <InstantFilterForm className="maint-filter">
+          <label className="maint-filter-field maint-filter-search">
+            <span>Tên thiết bị</span>
+            <span className="search-field">
+              <span aria-hidden="true">⌕</span>
+              <AutoSubmitSearchInput defaultValue={search} name="q" placeholder="Mã hoặc tên thiết bị…" />
+            </span>
+          </label>
+          <label className="maint-filter-field">
+            <span>Bộ phận</span>
+            <AutoSubmitSelect defaultValue={department} name="department">
+              <option value="">Tất cả bộ phận</option>
+              <option value="UNASSIGNED">Chưa phân bộ phận</option>
+              {(departments ?? []).map((item: { id: string; name: string }) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <label className="maint-filter-field">
+            <span>Nhóm thiết bị</span>
+            <AutoSubmitSelect defaultValue={group} name="group">
+              <option value="">Tất cả nhóm</option>
+              {assetGroups.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </AutoSubmitSelect>
+          </label>
+          <label className="maint-filter-field">
+            <span>Loại thiết bị</span>
+            <AutoSubmitSelect defaultValue={type} name="type">
+              <option value="">Tất cả loại</option>
+              {assetTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </AutoSubmitSelect>
+          </label>
+          <label className="maint-filter-field">
+            <span>Năm bảo trì</span>
+            <AutoSubmitSelect defaultValue={year} name="year">
+              <option value="">Tất cả năm</option>
+              {yearOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+            </AutoSubmitSelect>
+          </label>
+          <label className="maint-filter-field maint-filter-plan">
+            <span>Kế hoạch liên quan</span>
+            <AutoSubmitSelect defaultValue={planFilter} name="plan">
+              <option value="">Tất cả kế hoạch</option>
+              <option value="none">Không gắn kế hoạch</option>
+              {planFilterOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </AutoSubmitSelect>
+          </label>
+        </InstantFilterForm>
+        {hasFilter ? (
+          <div className="maint-filter-summary">
+            <span>Đang lọc: <strong>{planTotal ?? 0}</strong> kế hoạch · <strong>{logTotal ?? 0}</strong> nhật ký</span>
+            <Link className="text-button" href="/maintenance" scroll={false}>Xóa bộ lọc</Link>
+          </div>
+        ) : null}
+      </section>
+
       <section className="module-list-grid">
-        <article className="panel">
+        <article className="panel" id="maintenance-plans">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">SẮP ĐẾN HẠN</p>
               <h2>Kế hoạch bảo trì</h2>
             </div>
-            <small>{plans?.length ?? 0} kế hoạch</small>
+            <small>{planTotal ?? 0} kế hoạch</small>
           </div>
           <div className="table-wrap">
             <table>
@@ -261,22 +413,32 @@ export default async function MaintenancePage() {
                 {!plans?.length ? (
                   <tr>
                     <td className="empty-cell" colSpan={5}>
-                      Chưa có kế hoạch bảo trì.
+                      {hasFilter ? "Không có kế hoạch nào khớp bộ lọc." : "Chưa có kế hoạch bảo trì."}
                     </td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
           </div>
+          <ListPagination
+            anchor="maintenance-plans"
+            basePath="/maintenance"
+            label="kế hoạch"
+            page={planPage}
+            pageParam="ppage"
+            pageSize={PLAN_PAGE_SIZE}
+            params={pageParams}
+            total={planTotal ?? 0}
+          />
         </article>
 
-        <article className="panel">
+        <article className="panel" id="maintenance-logs">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">LỊCH SỬ</p>
-              <h2>Nhật ký gần đây</h2>
+              <h2>Nhật ký bảo trì</h2>
             </div>
-            <small>{logs?.length ?? 0} bản ghi</small>
+            <small>{logTotal ?? 0} bản ghi</small>
           </div>
           <div className="table-wrap">
             <table>
@@ -386,13 +548,23 @@ export default async function MaintenancePage() {
                 {!logs?.length ? (
                   <tr>
                     <td className="empty-cell" colSpan={6}>
-                      Chưa có nhật ký bảo trì.
+                      {hasFilter ? "Không có nhật ký nào khớp bộ lọc." : "Chưa có nhật ký bảo trì."}
                     </td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
           </div>
+          <ListPagination
+            anchor="maintenance-logs"
+            basePath="/maintenance"
+            label="nhật ký"
+            page={logPage}
+            pageParam="lpage"
+            pageSize={LOG_PAGE_SIZE}
+            params={pageParams}
+            total={logTotal ?? 0}
+          />
         </article>
       </section>
     </>
