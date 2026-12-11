@@ -1,6 +1,19 @@
 import type { NextConfig } from "next";
+import { execSync } from "node:child_process";
+
+// Commit đang được build (Hostinger build từ Git) — dùng để sao lưu đúng phiên bản mã nguồn.
+function buildCommit() {
+  const fromEnv = process.env.BUILD_COMMIT || process.env.GIT_COMMIT || process.env.SOURCE_COMMIT || "";
+  if (/^[0-9a-f]{7,40}$/i.test(fromEnv)) return fromEnv;
+  try {
+    return execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "";
+  }
+}
 
 const nextConfig: NextConfig = {
+  env: { BUILD_COMMIT: buildCommit() },
   webpack(config, { isServer }) {
     // Keep the Node PDF reader native; the browser's worker URL must still be bundled.
     if (isServer) {

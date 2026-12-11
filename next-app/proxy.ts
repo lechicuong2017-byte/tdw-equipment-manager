@@ -55,7 +55,10 @@ export async function proxy(request: NextRequest) {
     pathname === "/login" ||
     pathname === "/setup" ||
     pathname.startsWith("/auth/") ||
+    // Việc định kỳ (cron hPanel) tự xác thực bằng CRON_SECRET trong route.
     pathname === "/api/jobs/maintenance-reminders" ||
+    pathname === "/api/jobs/vehicle-inspection-reminders" ||
+    pathname === "/api/jobs/backup" ||
     pathname === "/api/health";
 
   if (!hasSession && !isPublicRoute) {

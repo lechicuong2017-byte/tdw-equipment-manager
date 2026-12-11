@@ -87,3 +87,17 @@ DATABASE_URL=mysql://... npm run test:db   # 29 kịch bản: RLS, RPC, trigger,
 
 Sinh lại schema/metadata khi có migration PostgreSQL mới: áp migration vào một PostgreSQL
 tạm rồi chạy `tools/mariadb/pg_to_mariadb.py` và `tools/mariadb/gen_ts_meta.py`.
+
+## Sao lưu hệ thống (Quản trị → Sao lưu, `/admin/backups`)
+
+- Mỗi bản gồm: `database.sql.gz` (toàn bộ bảng + view, đọc trong một snapshot nhất quán),
+  `source-code.tar.gz` (ảnh chụp GitHub đúng commit đang chạy — `BUILD_COMMIT` lấy lúc build)
+  và `attachments.tar.gz` (toàn bộ `STORAGE_DIR`).
+- Lưu ở `BACKUP_DIR` (mặc định: thư mục `tdw-backups` cạnh `STORAGE_DIR`, vd.
+  `/home/<user>/tdw-backups`), tự giữ **5 bản mới nhất**. Lịch đặt trên trang (lưu ở
+  `BACKUP_DIR/schedule.json`), mặc định hằng ngày 02:00 giờ Việt Nam.
+- Máy chủ tự kiểm tra lịch mỗi 10 phút (`instrumentation.ts`) và chạy bù nếu lỡ giờ.
+  Dự phòng khi ứng dụng ngủ: cron hPanel mỗi giờ
+  `curl -s -H "Authorization: Bearer $CRON_SECRET" https://quanly.tdw.com.vn/api/jobs/backup`.
+- Khôi phục CSDL: phpMyAdmin → Import `database.sql.gz` (đã kiểm tra: khôi phục vào CSDL trống
+  cho checksum trùng khớp mọi bảng). Tắt bộ lập lịch trong ứng dụng: `BACKUP_SCHEDULER=off`.
