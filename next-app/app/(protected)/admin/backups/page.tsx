@@ -56,6 +56,8 @@ export default async function BackupsPage() {
 
   const [backups, schedule, running] = await Promise.all([listBackups(), readSchedule(), backupRunning()]);
   const latest = backups.find((item) => item.status !== "running");
+  const autoCount = backups.filter((item) => item.kind === "auto").length;
+  const manualCount = backups.length - autoCount;
   const totalBytes = backups.reduce((sum, item) => sum + item.files.reduce((total, file) => total + file.bytes, 0), 0);
   const next = nextSlot(schedule);
   const anyRunning = running || backups.some((item) => item.status === "running");
@@ -67,7 +69,7 @@ export default async function BackupsPage() {
       <PageHeader
         eyebrow="HỆ THỐNG"
         title="Sao lưu hệ thống"
-        description={`Sao lưu cơ sở dữ liệu, mã nguồn và file đính kèm. Hệ thống tự giữ ${KEEP_BACKUPS} bản gần nhất và xóa các bản cũ hơn.`}
+        description={`Sao lưu cơ sở dữ liệu, mã nguồn và file đính kèm. Hệ thống giữ ${KEEP_BACKUPS} bản tự động và ${KEEP_BACKUPS} bản thủ công gần nhất, tự xóa các bản cũ hơn.`}
         actions={<Link className="secondary-button" href="/admin/health">Trạng thái hệ thống</Link>}
       />
 
@@ -96,7 +98,8 @@ export default async function BackupsPage() {
           <span className="bk-stat-icon tone-amber"><AppIcon name="archive" size={20} /></span>
           <div>
             <small>Đang lưu trữ</small>
-            <strong>{backups.length}/{KEEP_BACKUPS} bản · {size(totalBytes)}</strong>
+            <strong>{size(totalBytes)}</strong>
+            <span className="bk-stat-note">Tự động {autoCount}/{KEEP_BACKUPS} · Thủ công {manualCount}/{KEEP_BACKUPS}</span>
             <span className="bk-stat-note bk-path" title={backupRoot()}>{backupRoot()}</span>
           </div>
         </article>
@@ -114,7 +117,7 @@ export default async function BackupsPage() {
           <section className="panel bk-card">
             <header>
               <h2>Lịch tự động</h2>
-              <p>Máy chủ tự kiểm tra lịch mỗi 10 phút; nếu lỡ giờ (máy chủ ngủ) sẽ chạy bù ngay khi hoạt động lại.</p>
+              <p>Chỉ sao lưu các phần được chọn bên dưới, theo lịch đã lưu (bấm “Lưu lịch” sau khi đổi). Nếu lỡ giờ vì máy chủ ngủ, hệ thống chạy bù khi hoạt động lại.</p>
             </header>
             <ScheduleForm schedule={schedule} />
           </section>

@@ -32,6 +32,7 @@ export type BackupSchedule = {
   hour: number; // giờ Việt Nam 0–23
   weekday: number; // 0 = Chủ nhật … 6 = Thứ bảy (chỉ dùng khi weekly)
   parts: BackupPart[];
+  savedAt?: string; // lúc lưu lịch; chỉ chạy cho các mốc lịch SAU thời điểm này
 };
 
 export type BackupFile = { part: BackupPart; file: string; bytes: number; detail?: string; error?: string };
@@ -89,6 +90,7 @@ export async function readSchedule(): Promise<BackupSchedule> {
       hour: Number.isInteger(raw.hour) && raw.hour >= 0 && raw.hour <= 23 ? raw.hour : defaultSchedule.hour,
       weekday: Number.isInteger(raw.weekday) && raw.weekday >= 0 && raw.weekday <= 6 ? raw.weekday : 0,
       parts: parts.length ? parts : defaultSchedule.parts,
+      savedAt: typeof raw.savedAt === "string" ? raw.savedAt : undefined,
     };
   } catch {
     return { ...defaultSchedule };
@@ -97,7 +99,8 @@ export async function readSchedule(): Promise<BackupSchedule> {
 
 export async function saveSchedule(schedule: BackupSchedule) {
   await mkdir(backupRoot(), { recursive: true, mode: 0o700 });
-  await writeFile(path.join(backupRoot(), "schedule.json"), JSON.stringify(schedule, null, 2), { mode: 0o600 });
+  const saved = { ...schedule, savedAt: new Date().toISOString() };
+  await writeFile(path.join(backupRoot(), "schedule.json"), JSON.stringify(saved, null, 2), { mode: 0o600 });
 }
 
 /** Mốc lịch gần nhất (đã qua) theo giờ Việt Nam. */
@@ -160,9 +163,18 @@ export async function deleteBackup(id: string) {
   await rm(path.join(backupRoot(), id), { recursive: true, force: true });
 }
 
+/** Giữ KEEP_BACKUPS bản mới nhất cho MỖI loại: tự động và thủ công tính riêng,
+ *  để các lần sao lưu thủ công không đẩy mất bản tự động (và ngược lại). */
 async function applyRetention() {
   const finished = (await listBackups()).filter((item) => item.status !== "running");
-  for (const old of finished.slice(KEEP_BACKUPS)) await deleteBackup(old.id);
+  for (const kind of ["auto", "manual"] as const) {
+    const ofKind = finished.filter((item) => item.kind === kind);
+    // Bản lỗi không chiếm chỗ của bản tốt: chỉ đếm bản thành công/thiếu một phần,
+    // và chỉ giữ lại bản lỗi mới nhất để xem nguyên nhân.
+    const good = ofKind.filter((item) => item.status !== "failed");
+    const failed = ofKind.filter((item) => item.status === "failed");
+    for (const old of [...good.slice(KEEP_BACKUPS), ...failed.slice(1)]) await deleteBackup(old.id);
+  }
 }
 
 // ---------- Khóa (tránh chạy trùng giữa nhiều tiến trình) ----------
@@ -388,9 +400,19 @@ export async function runBackup(options: {
 
 /** Chạy sao lưu tự động nếu đã tới lịch mà chưa có bản tự động nào sau mốc đó. */
 export async function runScheduledBackupIfDue(now = new Date()) {
-  const schedule = await readSchedule();
+  let schedule = await readSchedule();
+  if (!schedule.savedAt) {
+    // Lần đầu (chưa ai lưu lịch): ghi lịch mặc định và chờ tới mốc kế tiếp,
+    // không sao lưu ngay khi vừa deploy.
+    await saveSchedule(schedule);
+    schedule = await readSchedule();
+  }
   if (!schedule.enabled) return { ran: false, reason: "Sao lưu tự động đang tắt" } as const;
   const slot = lastSlot(schedule, now);
+  // Vừa đổi lịch: mốc đã qua trước lúc lưu không tính, chờ mốc kế tiếp theo lịch mới.
+  if (slot.getTime() < Date.parse(schedule.savedAt ?? "")) {
+    return { ran: false, reason: "Chờ tới mốc lịch kế tiếp" } as const;
+  }
   const latestAuto = (await listBackups()).find((item) => item.kind === "auto");
   if (latestAuto && Date.parse(latestAuto.createdAt) >= slot.getTime()) {
     return { ran: false, reason: "Đã có bản sao lưu cho lịch này" } as const;
