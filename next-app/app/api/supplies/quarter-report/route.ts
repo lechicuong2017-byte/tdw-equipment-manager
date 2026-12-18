@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { NextRequest, NextResponse } from "next/server";
 import { can, hasModule, requireAccess } from "@/lib/auth";
 import { categoryLabels } from "@/lib/supply-quarter/db";
-import { getInvoices, pricePoints, reconcile, statusLabels } from "@/lib/supply-quarter/service";
+import { getInvoices, itemSummary, pricePoints, reconcile, statusLabels } from "@/lib/supply-quarter/service";
 import { addVehicleReportHeader } from "@/lib/vehicle-report-brand";
 
 export const runtime = "nodejs";
@@ -52,20 +52,57 @@ export async function GET(request: NextRequest) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "TDW Management";
 
+  // 0. Tổng hợp số lượng & tiền theo mặt hàng
+  const summary = await itemSummary(year, quarters);
+  const perQuarter = quarters.length > 1;
+  const summaryColumns = [
+    { header: "STT", width: 6 }, { header: "Loại", width: 16 }, { header: "Mặt hàng", width: 42 }, { header: "ĐVT", width: 9 },
+    { header: "SL đề xuất", width: 11 }, { header: "SL đã mua", width: 11 },
+    ...(perQuarter ? quarters.flatMap((q) => [{ header: `Q${q} SL`, width: 9 }, { header: `Q${q} tiền`, width: 14 }]) : []),
+    { header: "Đơn giá BQ (gồm thuế)", width: 15 }, { header: "Giá thấp nhất", width: 13 }, { header: "Giá cao nhất", width: 13 },
+    { header: "Dự kiến", width: 15 }, { header: "Thực mua", width: 15 }, { header: "Chênh lệch", width: 14 }, { header: "Số HĐ", width: 8 }, { header: "Nhà cung cấp", width: 34 },
+  ];
+  const summarySheet = await sheetWithHeader(workbook, "Tong hop mat hang", summaryColumns, `TỔNG HỢP SỐ LƯỢNG & TIỀN THEO MẶT HÀNG VPP & DCVS ${scope}`,
+    `${exported} · Tiền gồm thuế; số lượng và đơn giá không tính hàng khuyến mãi`);
+  const firstMoney = 7 + (perQuarter ? quarters.length * 2 : 0);
+  const moneyCols = [
+    ...(perQuarter ? quarters.map((_, i) => 8 + i * 2) : []),
+    firstMoney, firstMoney + 1, firstMoney + 2, firstMoney + 3, firstMoney + 4, firstMoney + 5,
+  ];
+  summary.forEach((item, i) => {
+    const added = summarySheet.addRow([
+      i + 1, item.category ? categoryLabels[item.category] : "Ngoài đề xuất", item.name, item.unit, item.proposedQty || "", item.boughtQty || "",
+      ...(perQuarter ? quarters.flatMap((q) => [item.byQuarter[q]?.qty || "", item.byQuarter[q]?.spent || ""]) : []),
+      item.avgPrice ?? "", item.minPrice ?? "", item.maxPrice ?? "", item.estimated || "", item.spent || "",
+      item.estimated && item.spent ? item.spent - item.estimated : "", item.invoices || "", item.sellers.join(", "),
+    ]);
+    styleBody(added, i, moneyCols);
+  });
+  const sumBy = (pick: (item: (typeof summary)[number]) => number) => summary.reduce((total, item) => total + pick(item), 0);
+  const estTotal = sumBy((item) => item.estimated);
+  const spentTotal = sumBy((item) => item.spent);
+  const summaryTotal = summarySheet.addRow([
+    "", "", `TỔNG CỘNG (${summary.length} mặt hàng)`, "", "", "",
+    ...(perQuarter ? quarters.flatMap((q) => ["", sumBy((item) => item.byQuarter[q]?.spent ?? 0)]) : []),
+    "", "", "", estTotal, spentTotal, spentTotal - estTotal, "", "",
+  ]);
+  summaryTotal.font = { bold: true };
+  moneyCols.forEach((col) => { summaryTotal.getCell(col).numFmt = "#,##0"; });
+
   // 1. Đối chiếu theo mặt hàng
   const recon = await Promise.all(quarters.map(async (quarter) => ({ quarter, data: await reconcile(year, quarter), invoices: await getInvoices(year, quarter) })));
   const items = await sheetWithHeader(workbook, "Doi chieu", [
     { header: "Quý", width: 8 }, { header: "Loại", width: 16 }, { header: "Mặt hàng", width: 42 }, { header: "ĐVT", width: 10 },
-    { header: "SL đặt mua", width: 11 }, { header: "SL đã mua", width: 11 }, { header: "Chênh lệch", width: 11 }, { header: "Tình trạng", width: 13 },
-    { header: "Bộ phận (cần → được chia)", width: 34 }, { header: "Đơn giá dự kiến", width: 15 }, { header: "Đơn giá thực tế", width: 15 },
-    { header: "Dự kiến", width: 15 }, { header: "Thực mua", width: 15 }, { header: "Nhà cung cấp", width: 32 },
+    { header: "SL duyệt mua", width: 12 }, { header: "SL đã mua", width: 11 }, { header: "Chênh lệch", width: 11 }, { header: "Tình trạng", width: 13 },
+    { header: "Bộ phận (duyệt → được chia)", width: 34 }, { header: "Đơn giá dự kiến", width: 15 }, { header: "Đơn giá thực tế", width: 15 },
+    { header: "Dự kiến", width: 15 }, { header: "Thực mua", width: 15 }, { header: "Nhà cung cấp", width: 32 }, { header: "Ghi chú lệch đề nghị / duyệt", width: 34 },
   ], `ĐỐI CHIẾU ĐỀ XUẤT VÀ MUA THỰC TẾ VPP & DCVS ${scope}`, exported);
   let index = 0;
   for (const { quarter, data } of recon) {
     for (const row of data.rows) {
       const added = items.addRow([`Q${quarter}`, categoryLabels[row.line.category], row.line.name, row.line.unit, row.line.qtyOrder, row.bought, row.bought - row.line.qtyOrder,
         statusLabels[row.status], row.departments.map((dept) => `${dept.department} ${dept.target}→${dept.bought}`).join(", "), row.line.unitPrice, row.avgPrice ?? "",
-        row.line.estCost, row.spent, row.sellers.join(", ")]);
+        row.line.estCost, row.spent, row.sellers.join(", "), row.line.deviationNote]);
       styleBody(added, index++, [10, 11, 12, 13]);
       if (row.status === "short" || row.status === "none") added.getCell(8).font = { bold: true, color: { argb: "FFB42318" } };
     }
@@ -76,21 +113,23 @@ export async function GET(request: NextRequest) {
   }
   const totalEst = recon.reduce((sum, item) => sum + item.data.totals.estimated, 0);
   const totalSpent = recon.reduce((sum, item) => sum + item.data.totals.spent, 0);
-  const totalRow = items.addRow(["", "", "TỔNG CỘNG", "", "", "", "", "", "", "", "", totalEst, totalSpent, ""]);
+  const totalRow = items.addRow(["", "", "TỔNG CỘNG", "", "", "", "", "", "", "", "", totalEst, totalSpent, "", ""]);
   totalRow.font = { bold: true };
   [12, 13].forEach((col) => { totalRow.getCell(col).numFmt = "#,##0"; });
 
   // 2. Theo bộ phận
   const depts = await sheetWithHeader(workbook, "Theo bo phan", [
     { header: "Quý", width: 8 }, { header: "Bộ phận", width: 14 }, { header: "Loại", width: 16 }, { header: "Mặt hàng", width: 42 }, { header: "ĐVT", width: 10 },
-    { header: "SL đề xuất", width: 11 }, { header: "SL được chia", width: 12 }, { header: "Thiếu", width: 9 }, { header: "Tình trạng", width: 13 }, { header: "Dự kiến", width: 15 },
-  ], `ĐỦ / THIẾU THEO BỘ PHẬN ${scope}`, `${exported} · Khi mua thiếu, số đã mua được chia theo tỷ lệ đề xuất của các bộ phận`);
+    { header: "SL đề nghị", width: 11 }, { header: "SL sau duyệt", width: 12 }, { header: "SL được chia", width: 12 }, { header: "Thiếu", width: 9 }, { header: "Tình trạng", width: 13 }, { header: "Dự kiến", width: 15 },
+    { header: "Ghi chú lệch", width: 30 },
+  ], `ĐỦ / THIẾU THEO BỘ PHẬN ${scope}`, `${exported} · Đủ/thiếu tính theo số sau duyệt; mua thiếu thì chia theo tỷ lệ số sau duyệt`);
   index = 0;
   for (const { quarter, data } of recon) {
     const rows = data.rows.flatMap((row) => row.departments.map((dept) => ({ row, dept }))).sort((a, b) => a.dept.department.localeCompare(b.dept.department));
     for (const { row, dept } of rows) {
-      const added = depts.addRow([`Q${quarter}`, dept.department, categoryLabels[row.line.category], row.line.name, row.line.unit, dept.target, dept.bought, Math.max(0, dept.target - dept.bought), statusLabels[dept.status], dept.target * row.line.unitPrice]);
-      styleBody(added, index++, [10]);
+      const added = depts.addRow([`Q${quarter}`, dept.department, categoryLabels[row.line.category], row.line.name, row.line.unit, dept.requested, dept.target, dept.bought, Math.max(0, dept.target - dept.bought), statusLabels[dept.status], dept.target * row.line.unitPrice,
+        dept.requested !== dept.target ? row.line.deviationNote : ""]);
+      styleBody(added, index++, [11]);
     }
   }
 

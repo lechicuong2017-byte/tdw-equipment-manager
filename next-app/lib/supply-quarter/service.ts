@@ -24,7 +24,9 @@ export type ProposalLine = {
   unitPrice: number;
   estCost: number;
   note: string;
-  allocations: { department: string; qty: number }[];
+  deviationNote: string;
+  /** qty = số theo bộ phận sau duyệt (dùng để đối chiếu); requested = số bộ phận đề nghị. */
+  allocations: { department: string; qty: number; requested: number }[];
 };
 
 export type Proposal = {
@@ -131,9 +133,14 @@ export async function getProposals(year: number, quarter: number): Promise<Propo
       unitPrice: n(line.unit_price),
       estCost: n(line.est_cost),
       note: String(line.note ?? ""),
+      deviationNote: String(line.deviation_note ?? ""),
       allocations: allocations
         .filter((item) => item.line_id === line.id)
-        .map((item) => ({ department: String(item.department), qty: n(item.qty) })),
+        .map((item) => ({
+          department: String(item.department),
+          qty: n(item.qty),
+          requested: item.qty_requested === null || item.qty_requested === undefined ? n(item.qty) : n(item.qty_requested),
+        })),
     })),
   }));
 }
@@ -168,16 +175,31 @@ export async function saveProposal(input: {
     for (const line of draft.lines) {
       const lineId = uuid();
       await exec(
-        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [lineId, proposalId, line.lineNo, line.name.slice(0, 500), itemKey(line.name), line.unit.slice(0, 60), line.qtyProposed, line.qtyStock,
-          line.qtyOrder, line.departmentsText.slice(0, 500), line.approval.slice(0, 500), line.unitPrice, line.estCost, line.note || null],
+          line.qtyOrder, line.departmentsText.slice(0, 500), line.approval.slice(0, 500), line.unitPrice, line.estCost, line.note || null,
+          line.deviationNote?.trim().slice(0, 2000) || null],
       );
-      for (const allocation of line.allocations) {
+      // Gộp đề nghị + số sau duyệt theo bộ phận. Không lệch → số duyệt = số đề nghị.
+      const approved = line.approved?.length ? line.approved : line.allocations;
+      const departments = new Map<string, { qty: number; requested: number }>();
+      for (const item of line.allocations) {
+        const key = item.department.slice(0, 40);
+        const entry = departments.get(key) ?? { qty: 0, requested: 0 };
+        entry.requested += item.qty;
+        departments.set(key, entry);
+      }
+      for (const item of approved) {
+        const key = item.department.slice(0, 40);
+        const entry = departments.get(key) ?? { qty: 0, requested: 0 };
+        entry.qty += item.qty;
+        departments.set(key, entry);
+      }
+      for (const [department, value] of departments) {
         await exec(
-          `INSERT INTO supply_q_proposal_allocations (line_id, department, qty) VALUES (?, ?, ?)
-           ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)`,
-          [lineId, allocation.department.slice(0, 40), allocation.qty],
+          `INSERT INTO supply_q_proposal_allocations (line_id, department, qty, qty_requested) VALUES (?, ?, ?, ?)`,
+          [lineId, department, value.qty, value.requested],
         );
       }
     }
@@ -443,7 +465,7 @@ export type Reconciliation = {
     avgPrice: number | null;
     sellers: string[];
     status: ItemStatus;
-    departments: { department: string; target: number; bought: number; status: ItemStatus }[];
+    departments: { department: string; requested: number; target: number; bought: number; status: ItemStatus }[];
   }[];
   extras: (InvoiceLine & { invoice: Invoice })[];
   departments: { department: string; items: number; target: number; bought: number; short: number; enoughItems: number; estCost: number; spent: number }[];
@@ -469,7 +491,10 @@ export async function reconcile(year: number, quarter: number): Promise<Reconcil
     const matched = invoiceLines.filter((item) => item.proposalLineId === line.id);
     const bought = matched.reduce((sum, item) => sum + item.quantity, 0);
     const spent = matched.reduce((sum, item) => sum + item.totalWithVat, 0);
-    const targets = line.allocations.length ? line.allocations : [{ department: "Chung", qty: line.qtyOrder }];
+    // Đối chiếu theo số sau duyệt; bộ phận bị duyệt về 0 vẫn hiện (đề nghị > 0) nhưng không tính thiếu.
+    const targets = line.allocations.length
+      ? line.allocations.filter((item) => item.qty > 0 || item.requested > 0)
+      : [{ department: "Chung", qty: line.qtyOrder, requested: line.qtyOrder }];
     const manual = overrides.filter((item) => item.proposal_line_id === line.id);
     const split = manual.length
       ? targets.map((target) => ({ department: target.department, qty: n(manual.find((item) => item.department === target.department)?.qty_bought) }))
@@ -483,7 +508,7 @@ export async function reconcile(year: number, quarter: number): Promise<Reconcil
       status: statusOf(line.qtyOrder, bought),
       departments: targets.map((target) => {
         const got = split.find((item) => item.department === target.department)?.qty ?? 0;
-        return { department: target.department, target: target.qty, bought: got, status: statusOf(target.qty, got) };
+        return { department: target.department, requested: target.requested, target: target.qty, bought: got, status: statusOf(target.qty, got) };
       }),
     };
   });
@@ -491,6 +516,7 @@ export async function reconcile(year: number, quarter: number): Promise<Reconcil
   const deptMap = new Map<string, Reconciliation["departments"][number]>();
   for (const row of rows) {
     for (const dept of row.departments) {
+      if (dept.target <= 0 && dept.bought <= 0) continue; // bộ phận bị duyệt về 0
       const entry = deptMap.get(dept.department) ?? { department: dept.department, items: 0, target: 0, bought: 0, short: 0, enoughItems: 0, estCost: 0, spent: 0 };
       entry.items += 1;
       entry.target += dept.target;
@@ -566,4 +592,96 @@ export async function estimatedPrices(): Promise<{ key: string; year: number; qu
 export function suggestMatches(names: string[], candidates: MatchCandidate[], aliases: Record<string, string>) {
   const aliasMap = new Map(Object.entries(aliases));
   return names.map((name) => bestMatch(name, candidates, aliasMap));
+}
+
+// ---------- Tổng hợp số lượng & tiền theo mặt hàng (quý / năm) ----------
+
+export type ItemSummary = {
+  key: string;
+  name: string;
+  category: SupplyCategory | null;
+  unit: string;
+  proposedQty: number;
+  estimated: number;
+  boughtQty: number;
+  spent: number;
+  avgPrice: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  invoices: number;
+  sellers: string[];
+  /** Theo quý (chỉ khi xem cả năm): số lượng và tiền đã mua. */
+  byQuarter: Record<number, { qty: number; spent: number }>;
+};
+
+export async function itemSummary(year: number, quarters: number[]): Promise<ItemSummary[]> {
+  const marks = quarters.map(() => "?").join(",");
+  const [bought, proposed] = await Promise.all([
+    sql<Record<string, unknown>>(
+      `SELECT COALESCE(pl.item_key, il.item_key) AS k, pl.item_name AS proposal_name, p.category, pl.unit AS proposal_unit,
+              il.item_name, il.unit, il.quarter, il.quantity, il.total_with_vat, il.unit_price_with_vat, il.promotional,
+              il.invoice_id, i.seller_name
+       FROM supply_q_invoice_lines il
+       JOIN supply_q_invoices i ON i.id = il.invoice_id
+       LEFT JOIN supply_q_proposal_lines pl ON pl.id = il.proposal_line_id
+       LEFT JOIN supply_q_proposals p ON p.id = pl.proposal_id
+       WHERE il.year = ? AND il.quarter IN (${marks})`,
+      [year, ...quarters],
+    ),
+    sql<Record<string, unknown>>(
+      `SELECT pl.item_key AS k, pl.item_name, pl.unit, p.category, pl.qty_order, pl.est_cost
+       FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id
+       WHERE p.year = ? AND p.quarter IN (${marks})`,
+      [year, ...quarters],
+    ),
+  ]);
+  const map = new Map<string, ItemSummary & { invoiceIds: Set<string>; weighted: number; priced: number }>();
+  const entry = (key: string, name: string, unit: string, category: unknown) => {
+    let item = map.get(key);
+    if (!item) {
+      item = {
+        key, name, unit, category: category ? (String(category) as SupplyCategory) : null,
+        proposedQty: 0, estimated: 0, boughtQty: 0, spent: 0, avgPrice: null, minPrice: null, maxPrice: null,
+        invoices: 0, sellers: [], byQuarter: {}, invoiceIds: new Set(), weighted: 0, priced: 0,
+      };
+      map.set(key, item);
+    }
+    if (!item.category && category) item.category = String(category) as SupplyCategory;
+    return item;
+  };
+  for (const row of proposed) {
+    const item = entry(String(row.k), String(row.item_name), String(row.unit ?? ""), row.category);
+    item.name = String(row.item_name);
+    item.proposedQty += n(row.qty_order);
+    item.estimated += n(row.est_cost);
+  }
+  for (const row of bought) {
+    const item = entry(String(row.k), String(row.proposal_name || row.item_name), String(row.proposal_unit || row.unit || ""), row.category);
+    const promotional = Number(row.promotional) === 1;
+    const qty = n(row.quantity);
+    const total = n(row.total_with_vat);
+    const quarter = n(row.quarter);
+    item.invoiceIds.add(String(row.invoice_id));
+    if (row.seller_name && !item.sellers.includes(String(row.seller_name))) item.sellers.push(String(row.seller_name));
+    item.spent += total;
+    const bucket = (item.byQuarter[quarter] ??= { qty: 0, spent: 0 });
+    bucket.spent += total;
+    if (promotional) continue; // hàng khuyến mãi: không tính số lượng mua & giá
+    item.boughtQty += qty;
+    bucket.qty += qty;
+    const price = n(row.unit_price_with_vat);
+    if (price > 0) {
+      item.weighted += price * qty;
+      item.priced += qty;
+      item.minPrice = item.minPrice === null ? price : Math.min(item.minPrice, price);
+      item.maxPrice = item.maxPrice === null ? price : Math.max(item.maxPrice, price);
+    }
+  }
+  return [...map.values()]
+    .map(({ invoiceIds, weighted, priced, ...item }) => ({
+      ...item,
+      invoices: invoiceIds.size,
+      avgPrice: priced > 0 ? Math.round(weighted / priced) : null,
+    }))
+    .sort((a, b) => b.spent - a.spent || b.estimated - a.estimated || a.name.localeCompare(b.name, "vi"));
 }

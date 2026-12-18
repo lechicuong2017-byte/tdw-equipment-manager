@@ -121,6 +121,9 @@ const DDL = [
     qty_bought DECIMAL(14,2) NOT NULL DEFAULT 0,
     PRIMARY KEY (proposal_line_id, department)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // 12/2026: ghi chú lệch giữa tổng bộ phận đề nghị và số TGĐ duyệt.
+  `ALTER TABLE supply_q_proposal_lines ADD COLUMN IF NOT EXISTS deviation_note TEXT NULL`,
+  `ALTER TABLE supply_q_proposal_allocations ADD COLUMN IF NOT EXISTS qty_requested DECIMAL(14,2) NULL`,
 ];
 
 let ready: Promise<void> | null = null;

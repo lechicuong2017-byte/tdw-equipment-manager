@@ -7,12 +7,14 @@ import { PageHeader } from "@/components/page-header";
 import { InvoiceImport } from "@/components/supply-quarter/invoice-import";
 import { MatchSelect } from "@/components/supply-quarter/match-select";
 import { PriceCompare } from "@/components/supply-quarter/price-compare";
+import { ItemSummaryTable } from "@/components/supply-quarter/item-summary";
 import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
 import { categoryLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
 import { foldText } from "@/lib/supply-quarter/matching";
 import {
   estimatedPrices,
+  itemSummary,
   getInvoices,
   getProposals,
   listPeriods,
@@ -59,6 +61,7 @@ type Params = {
   seller?: string;
   view?: string;
   page?: string;
+  scope?: string;
 };
 
 export default async function SuppliesPage({ searchParams }: { searchParams: Promise<Params> }) {
@@ -127,18 +130,43 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
 
   // ---------- So sánh giá ----------
   if (section === "prices") {
-    const [points, estimates] = await Promise.all([pricePoints(), estimatedPrices()]);
+    const yearScope = params.scope === "year";
+    const summaryQuarters = yearScope ? [1, 2, 3, 4] : [quarter];
+    const scopeLabel = yearScope ? `năm ${year}` : `Q${quarter}/${year}`;
+    const reportHref = `/api/supplies/quarter-report?year=${year}${yearScope ? "" : `&quarter=${quarter}`}`;
+    const scopeHref = (scope: "quarter" | "year") => `/supplies?section=prices&year=${year}&quarter=${quarter}${scope === "year" ? "&scope=year" : ""}#summary`;
+    const [points, estimates, summary] = await Promise.all([pricePoints(), estimatedPrices(), itemSummary(year, summaryQuarters)]);
     return (
       <>
         {header}
         {nav}
+        <section className="panel sq-panel" id="summary">
+          <div className="panel-heading">
+            <div><p className="eyebrow">BÁO CÁO THEO MẶT HÀNG</p><h2>Tổng số lượng & tiền {scopeLabel}</h2></div>
+            <div className="sq-export">
+              <a className="primary-button" href={reportHref}>Xuất Excel {scopeLabel}</a>
+            </div>
+          </div>
+          <div className="sq-report-bar">
+            <nav aria-label="Kỳ báo cáo" className="sq-segment">
+              <Link className={yearScope ? "" : "is-active"} href={scopeHref("quarter")}>Theo quý</Link>
+              <Link className={yearScope ? "is-active" : ""} href={scopeHref("year")}>Cả năm</Link>
+            </nav>
+            <form action="/supplies#summary" className="sq-period-form">
+              <input name="section" type="hidden" value="prices" />
+              {yearScope ? <input name="scope" type="hidden" value="year" /> : (
+                <select aria-label="Quý" defaultValue={quarter} name="quarter">{[1, 2, 3, 4].map((item) => <option key={item} value={item}>Quý {item}</option>)}</select>
+              )}
+              {yearScope ? <input name="quarter" type="hidden" value={quarter} /> : null}
+              <select aria-label="Năm" defaultValue={year} name="year">{Array.from({ length: 6 }, (_, index) => currentQuarter().year + 1 - index).map((item) => <option key={item}>{item}</option>)}</select>
+              <button className="secondary-button" type="submit">Xem</button>
+            </form>
+          </div>
+          <ItemSummaryTable items={summary} quarters={summaryQuarters} scopeLabel={scopeLabel} />
+        </section>
         <section className="panel sq-panel">
           <div className="panel-heading">
             <div><p className="eyebrow">SO SÁNH GIÁ</p><h2>Đơn giá thực mua theo thời gian</h2></div>
-            <div className="sq-export">
-              <a className="secondary-button" href={`/api/supplies/quarter-report?year=${year}&quarter=${quarter}`}>Báo cáo Q{quarter}/{year}</a>
-              <a className="secondary-button" href={`/api/supplies/quarter-report?year=${year}`}>Báo cáo năm {year}</a>
-            </div>
           </div>
           <PriceCompare estimates={estimates} exportHref={`/api/supplies/quarter-report?year=${year}&prices=1`} points={points} />
         </section>
@@ -225,6 +253,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
           const deptTotals = new Map<string, { items: number; cost: number }>();
           for (const line of proposal.lines) for (const allocation of line.allocations) {
             const entry = deptTotals.get(allocation.department) ?? { items: 0, cost: 0 };
+            if (allocation.qty <= 0) continue;
             entry.items += 1;
             entry.cost += allocation.qty * line.unitPrice;
             deptTotals.set(allocation.department, entry);
@@ -255,12 +284,24 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                     {proposal.lines.map((line) => (
                       <tr key={line.id}>
                         <td>{line.lineNo}</td>
-                        <td><strong>{line.name}</strong>{line.approval ? <small className="sq-muted">{line.approval}</small> : null}</td>
+                        <td>
+                          <strong>{line.name}</strong>
+                          {line.approval ? <small className="sq-muted">{line.approval}</small> : null}
+                          {line.deviationNote ? <small className="sq-dev-note">Ghi chú lệch: {line.deviationNote}</small> : null}
+                        </td>
                         <td>{line.unit}</td>
                         <td className="num">{qty(line.qtyProposed)}</td>
                         <td className="num">{qty(line.qtyStock)}</td>
                         <td className="num"><strong>{qty(line.qtyOrder)}</strong></td>
-                        <td><span className="sq-chips">{line.allocations.map((item) => <span className="sq-chip" key={item.department}>{item.department} {qty(item.qty)}</span>)}</span></td>
+                        <td>
+                          <span className="sq-chips">
+                            {line.allocations.map((item) => item.requested !== item.qty ? (
+                              <span className="sq-chip sq-chip--cut" key={item.department} title={`Đề nghị ${qty(item.requested)}, sau duyệt ${qty(item.qty)}`}>
+                                {item.department} <s>{qty(item.requested)}</s>{qty(item.qty)}
+                              </span>
+                            ) : <span className="sq-chip" key={item.department}>{item.department} {qty(item.qty)}</span>)}
+                          </span>
+                        </td>
                         <td className="num">{money(line.unitPrice)}</td>
                         <td className="num">{money(line.estCost)}</td>
                         <td className="sq-note">{line.note}</td>
@@ -372,13 +413,16 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
         {view === "items" && statusFilter !== "extra" ? (
           <div className="table-wrap">
             <table className="sq-table">
-              <thead><tr><th>Mặt hàng</th><th className="num">Đặt mua</th><th className="num">Đã mua</th><th>Tình trạng</th><th>Bộ phận (cần → được chia)</th><th className="num">Giá dự kiến</th><th className="num">Giá thực tế</th><th className="num">Thành tiền</th><th>Nhà cung cấp</th></tr></thead>
+              <thead><tr><th>Mặt hàng</th><th className="num">Duyệt mua</th><th className="num">Đã mua</th><th>Tình trạng</th><th>Bộ phận (duyệt → được chia)</th><th className="num">Giá dự kiến</th><th className="num">Giá thực tế</th><th className="num">Thành tiền</th><th>Nhà cung cấp</th></tr></thead>
               <tbody>
                 {(paged as typeof rows).map((row) => {
                   const diff = row.avgPrice !== null && row.line.unitPrice ? (row.avgPrice - row.line.unitPrice) / row.line.unitPrice * 100 : null;
                   return (
                     <tr key={row.line.id}>
-                      <td><strong>{row.line.name}</strong><small className="sq-muted">{categoryLabels[row.line.category]} · {row.line.unit}</small></td>
+                      <td>
+                        <strong>{row.line.name}</strong><small className="sq-muted">{categoryLabels[row.line.category]} · {row.line.unit}</small>
+                        {row.line.deviationNote ? <small className="sq-dev-note">Ghi chú lệch: {row.line.deviationNote}</small> : null}
+                      </td>
                       <td className="num">{qty(row.line.qtyOrder)}</td>
                       <td className="num"><strong>{qty(row.bought)}</strong>{row.bought !== row.line.qtyOrder && row.bought > 0 ? <small className={row.bought < row.line.qtyOrder ? "sq-text-warn" : "sq-muted"}>{row.bought > row.line.qtyOrder ? "+" : ""}{qty(row.bought - row.line.qtyOrder)}</small> : null}</td>
                       <td><StatusPill status={row.status} /></td>
@@ -399,22 +443,26 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
         {view === "dept" ? (
           <div className="table-wrap">
             <table className="sq-table">
-              <thead><tr><th>Bộ phận</th><th>Mặt hàng</th><th className="num">Đề xuất</th><th className="num">Được chia</th><th>Tình trạng</th><th className="num">Thiếu</th></tr></thead>
+              <thead><tr><th>Bộ phận</th><th>Mặt hàng</th><th className="num">Đề nghị</th><th className="num">Sau duyệt</th><th className="num">Được chia</th><th>Tình trạng</th><th className="num">Thiếu</th></tr></thead>
               <tbody>
                 {(paged as typeof deptRows).map(({ row, dept }) => (
                   <tr key={`${row.line.id}-${dept.department}`}>
                     <td><strong>{dept.department}</strong></td>
-                    <td>{row.line.name}<small className="sq-muted">{categoryLabels[row.line.category]} · {row.line.unit}</small></td>
+                    <td>
+                      {row.line.name}<small className="sq-muted">{categoryLabels[row.line.category]} · {row.line.unit}</small>
+                      {dept.requested !== dept.target && row.line.deviationNote ? <small className="sq-dev-note">{row.line.deviationNote}</small> : null}
+                    </td>
+                    <td className="num">{dept.requested !== dept.target ? <s className="sq-muted">{qty(dept.requested)}</s> : qty(dept.requested)}</td>
                     <td className="num">{qty(dept.target)}</td>
                     <td className="num"><strong>{qty(dept.bought)}</strong></td>
                     <td><StatusPill status={dept.status} /></td>
                     <td className="num">{dept.bought < dept.target ? <span className="sq-text-warn">{qty(dept.target - dept.bought)}</span> : "—"}</td>
                   </tr>
                 ))}
-                {!paged.length ? <tr><td className="sq-empty" colSpan={6}>Không có dữ liệu khớp bộ lọc.</td></tr> : null}
+                {!paged.length ? <tr><td className="sq-empty" colSpan={7}>Không có dữ liệu khớp bộ lọc.</td></tr> : null}
               </tbody>
             </table>
-            <p className="sq-muted">Khi mua thiếu, số đã mua được chia cho các bộ phận theo tỷ lệ đề xuất.</p>
+            <p className="sq-muted">Đủ/thiếu tính theo số sau duyệt. Khi mua thiếu, số đã mua được chia cho các bộ phận theo tỷ lệ số sau duyệt.</p>
           </div>
         ) : null}
 

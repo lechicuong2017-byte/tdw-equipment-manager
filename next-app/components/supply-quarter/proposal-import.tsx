@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { previewProposal, saveProposalAction } from "@/app/(protected)/supplies/quarter-actions";
 import { parseDepartments } from "@/lib/supply-quarter/matching";
+import { defaultApproved, formatDepartments, lineWarnings, sumQty } from "@/lib/supply-quarter/proposal-line";
 import type { ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 
 const money = (value: number) => Math.round(value).toLocaleString("vi-VN");
@@ -55,17 +56,24 @@ export function ProposalImport({
     });
   };
 
+  // Dòng nào người dùng đã tự sửa phân bổ theo số duyệt thì không chia lại tự động nữa.
+  const [manualSplit, setManualSplit] = useState<Set<number>>(new Set());
+
   const updateLine = (index: number, patch: Partial<ProposalDraft["lines"][number]>) => {
+    const manual = patch.approvedText !== undefined ? true : manualSplit.has(index);
+    if (patch.approvedText !== undefined && !manualSplit.has(index)) setManualSplit((current) => new Set(current).add(index));
     setDraft((current) => {
       if (!current) return current;
       const lines = current.lines.map((line, i) => {
         if (i !== index) return line;
         const next = { ...line, ...patch };
         if (patch.departmentsText !== undefined) next.allocations = parseDepartments(patch.departmentsText);
-        const allocated = next.allocations.reduce((sum, item) => sum + item.qty, 0);
-        next.warnings = next.allocations.length && Math.abs(allocated - next.qtyOrder) > 0.001
-          ? [`Bộ phận đề nghị cộng ${allocated}, khác số đặt mua ${next.qtyOrder}`]
-          : next.allocations.length || !next.departmentsText ? [] : ["Không đọc được bộ phận đề nghị"];
+        if (patch.approvedText !== undefined) next.approved = parseDepartments(patch.approvedText);
+        else if (!manual && (patch.departmentsText !== undefined || patch.qtyOrder !== undefined)) {
+          next.approved = defaultApproved(next.allocations, next.qtyOrder);
+          next.approvedText = formatDepartments(next.approved);
+        }
+        next.warnings = lineWarnings({ ...next, requested: next.allocations });
         next.estCost = next.unitPrice * next.qtyOrder;
         return next;
       });
@@ -73,8 +81,31 @@ export function ProposalImport({
     });
   };
 
+  const resetSplit = (index: number) => {
+    setManualSplit((current) => {
+      const next = new Set(current);
+      next.delete(index);
+      return next;
+    });
+    setDraft((current) => {
+      if (!current) return current;
+      const lines = current.lines.map((line, i) => {
+        if (i !== index) return line;
+        const approved = defaultApproved(line.allocations, line.qtyOrder);
+        const next = { ...line, approved, approvedText: formatDepartments(approved) };
+        return { ...next, warnings: lineWarnings({ ...next, requested: next.allocations }) };
+      });
+      return { ...current, lines };
+    });
+  };
+
+  const deviates = (line: ProposalDraft["lines"][number]) =>
+    line.allocations.length > 0 && Math.abs(sumQty(line.allocations) - line.qtyOrder) > 0.001;
+
   const save = () => {
     if (!draft) return;
+    const missingNotes = draft.lines.filter((line) => deviates(line) && !line.deviationNote.trim()).length;
+    if (missingNotes && !window.confirm(`${missingNotes} dòng lệch số lượng chưa có ghi chú lý do. Vẫn lưu?`)) return;
     if (replaces && !window.confirm(`Quý ${quarter}/${year} đã có đề xuất ${category}. Thay bằng file này?`)) return;
     setError("");
     startTransition(async () => {
@@ -91,6 +122,7 @@ export function ProposalImport({
   };
 
   const warningCount = draft?.lines.filter((line) => line.warnings.length).length ?? 0;
+  const deviationCount = draft?.lines.filter(deviates).length ?? 0;
 
   return (
     <div className="sq-import">
@@ -135,7 +167,13 @@ export function ProposalImport({
             {replaces ? <span className="sq-badge sq-badge--warn">Sẽ thay đề xuất {category} đã có của Q{quarter}/{year}</span> : null}
           </div>
           {draft.warnings.map((item) => <p className="sq-warn" key={item}>⚠️ {item}</p>)}
-          {warningCount ? <p className="sq-warn">⚠️ {warningCount} dòng có số lượng theo bộ phận chưa khớp — sửa ô “Bộ phận đề nghị” (vd. <code>HCNS 9 TCKT 15</code>) nếu cần.</p> : null}
+          {deviationCount ? (
+            <p className={warningCount ? "sq-warn" : "sq-info"}>
+              {warningCount ? "⚠️" : "ℹ️"} {deviationCount} dòng có tổng bộ phận đề nghị khác số duyệt mua. Hệ thống đã chia số duyệt cho các bộ phận theo tỷ lệ đề nghị — sửa ô
+              “Sau duyệt” nếu TGĐ duyệt cụ thể cho bộ phận nào, và ghi lý do vào ô “Ghi chú lệch”. Đủ/thiếu sẽ tính theo số sau duyệt.
+            </p>
+          ) : null}
+          {warningCount > deviationCount ? <p className="sq-warn">⚠️ Có dòng chưa đọc được bộ phận — sửa ô “Bộ phận đề nghị” (vd. <code>HCNS 9 TCKT 15</code>).</p> : null}
           <div className="table-wrap">
             <table className="sq-table">
               <thead>
@@ -143,7 +181,7 @@ export function ProposalImport({
                   <th>#</th>
                   <th>Tên hàng</th>
                   <th>ĐVT</th>
-                  <th className="num">SL đặt mua</th>
+                  <th className="num">SL duyệt mua</th>
                   <th>Bộ phận đề nghị</th>
                   <th className="num">Đơn giá (đã thuế)</th>
                   <th className="num">Dự kiến</th>
@@ -151,7 +189,7 @@ export function ProposalImport({
               </thead>
               <tbody>
                 {draft.lines.map((line, index) => (
-                  <tr className={line.warnings.length ? "has-warning" : ""} key={`${line.lineNo}-${index}`}>
+                  <tr className={line.warnings.length ? "has-warning" : deviates(line) ? "has-deviation" : ""} key={`${line.lineNo}-${index}`}>
                     <td>{line.lineNo}</td>
                     <td>
                       <strong>{line.name}</strong>
@@ -180,6 +218,31 @@ export function ProposalImport({
                       <span className="sq-chips">
                         {line.allocations.map((item) => <span className="sq-chip" key={item.department}>{item.department} {item.qty}</span>)}
                       </span>
+                      {deviates(line) ? (
+                        <div className="sq-deviation">
+                          <label>
+                            <span>Sau duyệt ({line.qtyOrder}){manualSplit.has(index) ? <button className="text-button" onClick={() => resetSplit(index)} type="button">chia lại theo tỷ lệ</button> : null}</span>
+                            <textarea
+                              aria-label={`Số sau duyệt theo bộ phận ${line.name}`}
+                              className="sq-input-dept"
+                              onChange={(event) => updateLine(index, { approvedText: event.target.value })}
+                              rows={Math.min(4, Math.max(1, line.approvedText.split("\n").length))}
+                              value={line.approvedText}
+                            />
+                          </label>
+                          <label>
+                            <span>Ghi chú lệch</span>
+                            <input
+                              aria-label={`Ghi chú lệch ${line.name}`}
+                              maxLength={2000}
+                              onChange={(event) => updateLine(index, { deviationNote: event.target.value })}
+                              placeholder={`vd. TGĐ duyệt ${line.qtyOrder}/${sumQty(line.allocations)}`}
+                              type="text"
+                              value={line.deviationNote}
+                            />
+                          </label>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="num">{money(line.unitPrice)}</td>
                     <td className="num">{money(line.estCost)}</td>

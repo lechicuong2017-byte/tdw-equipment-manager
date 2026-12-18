@@ -4,6 +4,7 @@ import "server-only";
 
 import ExcelJS from "exceljs";
 import { foldText, parseDepartments } from "@/lib/supply-quarter/matching";
+import { defaultApproved, formatDepartments, lineWarnings } from "@/lib/supply-quarter/proposal-line";
 import type { SupplyCategory } from "@/lib/supply-quarter/db";
 
 export type ProposalLineDraft = {
@@ -14,7 +15,13 @@ export type ProposalLineDraft = {
   qtyStock: number;
   qtyOrder: number;
   departmentsText: string;
+  /** Số lượng các bộ phận đề nghị (theo cột BỘ PHẬN). */
   allocations: { department: string; qty: number }[];
+  /** Số lượng theo bộ phận sau khi duyệt — bằng đề nghị nếu không lệch. */
+  approved: { department: string; qty: number }[];
+  approvedText: string;
+  /** Lý do tổng bộ phận đề nghị khác số duyệt mua (vd. TGĐ duyệt giảm). */
+  deviationNote: string;
   approval: string;
   unitPrice: number;
   estCost: number;
@@ -156,12 +163,8 @@ export async function parseProposalWorkbook(bytes: Buffer): Promise<ProposalDraf
     const qtyOrder = columns.order ? cellNumber(get("order")) : Math.max(0, qtyProposed - qtyStock);
     const unitPrice = cellNumber(columns.priceVat ? get("priceVat") : get("price"));
     const estCost = cellNumber(get("cost")) || unitPrice * qtyOrder;
-    const lineWarnings: string[] = [];
-    const allocated = allocations.reduce((sum, item) => sum + item.qty, 0);
-    if (allocations.length && Math.abs(allocated - qtyOrder) > 0.001) {
-      lineWarnings.push(`Bộ phận đề nghị cộng ${allocated}, khác số đặt mua ${qtyOrder}`);
-    }
-    if (!allocations.length && departmentsText) lineWarnings.push("Không đọc được bộ phận đề nghị");
+    const approved = defaultApproved(allocations, qtyOrder);
+    const approvedText = formatDepartments(approved);
     draft.lines.push({
       lineNo: Number(first),
       name,
@@ -171,11 +174,14 @@ export async function parseProposalWorkbook(bytes: Buffer): Promise<ProposalDraf
       qtyOrder,
       departmentsText,
       allocations,
+      approved,
+      approvedText,
+      deviationNote: "",
       approval: cellText(get("approval")).replace(/\s+/g, " ").trim(),
       unitPrice,
       estCost,
       note: cellText(get("note")).replace(/\r/g, "").trim(),
-      warnings: lineWarnings,
+      warnings: lineWarnings({ requested: allocations, approved, approvedText, deviationNote: "", qtyOrder, departmentsText }),
     });
   }
   if (!draft.lines.length) warnings.push("Không đọc được dòng mặt hàng nào.");

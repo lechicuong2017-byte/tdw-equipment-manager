@@ -6143,3 +6143,26 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .sq-invoice-lines summary { color: var(--brand); cursor: pointer; font-size: 0.78rem; font-weight: 700; padding: 0.3rem 0; }
 .sq-invoice-lines .sq-table { background: var(--surface); border-radius: 10px; margin-top: 0.35rem; }
 .sq-split { font-size: 0.74rem; justify-self: start; margin-top: 0.2rem; }
+.sq-info { background: #eef4ff; border-radius: 10px; color: #1e3a8a; font-size: 0.84rem; margin: 0; padding: 0.5rem 0.75rem; }
+.sq-table tr.has-deviation td { background: #f5f8ff; }
+.sq-deviation { display: grid; gap: 0.4rem; margin-top: 0.5rem; }
+.sq-deviation label { display: grid; gap: 0.2rem; }
+.sq-deviation label > span { align-items: center; color: #475569; display: flex; font-size: 0.72rem; font-weight: 700; gap: 0.5rem; letter-spacing: 0.02em; text-transform: uppercase; }
+.sq-deviation .text-button { font-size: 0.72rem; text-transform: none; }
+.sq-deviation input { border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 0.86rem; padding: 0.35rem 0.5rem; width: 100%; }
+.sq-dev-note { color: #1e3a8a; display: block; font-size: 0.76rem; margin-top: 0.2rem; }
+.sq-chip--cut { background: #fff4e5; }
+.sq-chip--cut s { color: #94a3b8; margin-right: 0.15rem; }
+.sq-report-bar { align-items: center; display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; margin-bottom: 0.9rem; }
+.sq-isum { display: grid; gap: 0.8rem; }
+.sq-isum-cards { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.sq-isum-cards > div { background: var(--surface-muted); border-radius: 12px; display: grid; gap: 0.1rem; padding: 0.7rem 0.9rem; }
+.sq-isum-cards small { color: var(--ink-soft); font-size: 0.74rem; font-weight: 700; text-transform: uppercase; }
+.sq-isum-cards strong { font-size: 1.25rem; }
+.sq-isum-cards span { color: var(--ink-soft); font-size: 0.78rem; }
+.sq-isum .sq-filters { grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(150px, 1fr)) auto; }
+.sq-check { align-items: center; display: inline-flex !important; gap: 0.35rem; font-size: 0.85rem; white-space: nowrap; }
+.sq-table tfoot td { background: var(--surface-muted); border-top: 2px solid #cbd5e1; }
+.sq-isum .sq-table td:first-child { min-width: 220px; }
+.sq-isum .sq-table .sq-note { font-size: 0.76rem; min-width: 260px; }
+.sq-isum .sq-table td.num { white-space: nowrap; }
