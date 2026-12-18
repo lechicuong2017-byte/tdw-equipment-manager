@@ -5,6 +5,8 @@ import { z } from "zod";
 import { can, hasModule, requireAccess } from "@/lib/auth";
 import { parseProposalWorkbook, type ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 import {
+  assignInvoiceLine,
+  updateInvoiceLine,
   deleteBatch,
   deleteInvoice,
   deleteProposal,
@@ -231,6 +233,32 @@ export async function splitLineAction(lineId: string, quantity: number): Promise
   try {
     await requirePermission("import");
     await splitInvoiceLine(z.string().uuid().parse(lineId), z.number().positive().max(1e8).parse(quantity));
+    revalidatePath("/supplies");
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function assignLineAction(lineId: string, proposalLineId: string, quantity: number): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await assignInvoiceLine(z.string().uuid().parse(lineId), z.string().uuid().parse(proposalLineId), z.number().positive().max(1e8).parse(quantity));
+    revalidatePath("/supplies");
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateLineAction(lineId: string, quantity: number, unitPriceWithVat: number): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await updateInvoiceLine(
+      z.string().uuid().parse(lineId),
+      z.number().positive().max(1e8).parse(quantity),
+      z.number().min(0).max(1e12).parse(unitPriceWithVat),
+    );
     revalidatePath("/supplies");
     return { ok: true };
   } catch (error) {

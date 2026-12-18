@@ -359,6 +359,7 @@ export async function setInvoiceLineMatch(lineId: string, proposalLineId: string
 
 /** Tách một dòng hoá đơn thành hai (vd. 21 khăn = 11 khăn lau bàn + 10 khăn lau tủ điện) để ghép riêng. */
 export async function splitInvoiceLine(lineId: string, quantity: number) {
+  const newId = uuid();
   await transaction(async (exec) => {
     const [line] = (await exec(`SELECT * FROM supply_q_invoice_lines WHERE id = ? FOR UPDATE`, [lineId])) as Record<string, unknown>[];
     if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
@@ -369,13 +370,51 @@ export async function splitInvoiceLine(lineId: string, quantity: number) {
     await exec(
       `INSERT INTO supply_q_invoice_lines (id, invoice_id, year, quarter, line_no, item_name, item_key, unit, quantity, unit_price, amount, vat_rate, total_with_vat, unit_price_with_vat, proposal_line_id, promotional)
        SELECT ?, invoice_id, year, quarter, line_no, item_name, ?, unit, ?, unit_price, ?, vat_rate, ?, unit_price_with_vat, NULL, promotional FROM supply_q_invoice_lines WHERE id = ?`,
-      [uuid(), itemKey(String(line.item_name)), quantity, part(line.amount), part(line.total_with_vat), lineId],
+      [newId, itemKey(String(line.item_name)), quantity, part(line.amount), part(line.total_with_vat), lineId],
     );
     await exec(
       `UPDATE supply_q_invoice_lines SET quantity = quantity - ?, amount = amount - ?, total_with_vat = total_with_vat - ? WHERE id = ?`,
       [quantity, part(line.amount), part(line.total_with_vat), lineId],
     );
   });
+  return newId;
+}
+
+/**
+ * Ghép (một phần) dòng hoá đơn vào mặt hàng đề xuất: lấy đủ cả dòng thì ghép thẳng (và hệ thống nhớ tên),
+ * lấy một phần thì tách phần đó ra dòng mới và ghép dòng mới — phần còn lại giữ nguyên chỗ cũ.
+ */
+export async function assignInvoiceLine(lineId: string, proposalLineId: string, quantity: number) {
+  const [line] = await sql<Record<string, unknown>>(`SELECT * FROM supply_q_invoice_lines WHERE id = ?`, [lineId]);
+  if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
+  const total = n(line.quantity);
+  if (!(quantity > 0) || quantity > total + 1e-9) throw new Error(`Số lượng phải từ 0 đến ${total}.`);
+  if (quantity >= total - 1e-9) {
+    await setInvoiceLineMatch(lineId, proposalLineId);
+    return;
+  }
+  const [target] = await sql<Record<string, unknown>>(
+    `SELECT pl.id, pl.item_key, p.year, p.quarter FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.id = ?`,
+    [proposalLineId],
+  );
+  if (!target) throw new Error("Không tìm thấy mặt hàng đề xuất.");
+  if (n(target.year) !== n(line.year) || n(target.quarter) !== n(line.quarter)) throw new Error("Mặt hàng đề xuất thuộc quý khác.");
+  const newId = await splitInvoiceLine(lineId, quantity);
+  await sql(`UPDATE supply_q_invoice_lines SET proposal_line_id = ?, item_key = ? WHERE id = ?`, [target.id, target.item_key, newId]);
+}
+
+/** Sửa số lượng / đơn giá (gồm thuế) của dòng hoá đơn đã lưu khi PDF đọc sai. */
+export async function updateInvoiceLine(lineId: string, quantity: number, unitPriceWithVat: number) {
+  const [line] = await sql<Record<string, unknown>>(`SELECT * FROM supply_q_invoice_lines WHERE id = ?`, [lineId]);
+  if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
+  const vat = line.vat_rate === null || line.vat_rate === undefined ? 0 : n(line.vat_rate);
+  const totalWithVat = Math.round(quantity * unitPriceWithVat);
+  const amount = vat ? Math.round(totalWithVat / (1 + vat)) : totalWithVat;
+  const unitPrice = quantity ? Math.round((amount / quantity) * 100) / 100 : 0;
+  await sql(
+    `UPDATE supply_q_invoice_lines SET quantity = ?, unit_price_with_vat = ?, total_with_vat = ?, amount = ?, unit_price = ? WHERE id = ?`,
+    [quantity, unitPriceWithVat, totalWithVat, amount, unitPrice, lineId],
+  );
 }
 
 export async function deleteBatch(batchId: string) {

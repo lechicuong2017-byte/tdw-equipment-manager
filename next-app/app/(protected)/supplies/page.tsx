@@ -11,7 +11,8 @@ import { ItemSummaryTable } from "@/components/supply-quarter/item-summary";
 import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
 import { categoryLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
-import { foldText } from "@/lib/supply-quarter/matching";
+import { family, foldText, rankCandidates, similarity } from "@/lib/supply-quarter/matching";
+import { ItemAdjust, type AdjustItem, type AdjustLine } from "@/components/supply-quarter/item-adjust";
 import {
   estimatedPrices,
   itemSummary,
@@ -354,6 +355,54 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   const list = view === "dept" ? deptRows : rows;
   const paged = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
+  // ---- Dữ liệu cho nút "Điều chỉnh" và gợi ý ghép ----
+  const allLines = invoices.flatMap((invoice) => invoice.lines.filter((line) => !line.promotional).map((line) => ({ line, invoice })));
+  const reconById = new Map(recon.rows.map((row) => [row.line.id, row]));
+  const aliasMap = new Map(Object.entries(context.aliases));
+  const suggestedFor = (name: string) => rankCandidates(name, context.candidates, aliasMap, 4).map((item) => item.candidate.id);
+  const toAdjustLine = ({ line, invoice }: (typeof allLines)[number], need: number): AdjustLine => {
+    const current = line.proposalLineId ? reconById.get(line.proposalLineId) : undefined;
+    const surplus = current ? current.bought - current.line.qtyOrder : 0;
+    const takeable = current && surplus > 0 ? Math.min(surplus, line.quantity) : line.quantity;
+    return {
+      id: line.id,
+      name: line.name,
+      unit: line.unit,
+      quantity: line.quantity,
+      price: line.unitPriceWithVat,
+      invoiceLabel: `${invoice.sellerName} · ${invoice.invoiceSerial} #${invoice.invoiceNo} · ${date(invoice.invoiceDate)}`,
+      currentId: line.proposalLineId,
+      currentName: current?.line.name ?? "",
+      currentSurplus: surplus,
+      suggestQty: Math.max(0, Math.min(need > 0 ? need : line.quantity, takeable)) || line.quantity,
+      sameFamily: false,
+    };
+  };
+  const adjustFor = (row: (typeof recon.rows)[number]): AdjustItem => {
+    const need = row.line.qtyOrder - row.bought;
+    const fam = family(row.line.name);
+    const suggestions = allLines
+      .filter(({ line }) => line.proposalLineId !== row.line.id)
+      .map((entry) => ({ entry, sameFamily: Boolean(fam) && family(entry.line.name) === fam, score: similarity(entry.line.name, row.line.name) }))
+      .filter((item) => item.sameFamily || item.score >= 0.45)
+      .map((item) => ({ ...item, adjust: { ...toAdjustLine(item.entry, need), sameFamily: item.sameFamily } }))
+      // Ưu tiên: dòng đang dư hoặc ngoài đề xuất, cùng loại, giống tên.
+      .sort((a, b) => Number(b.adjust.currentSurplus > 0 || !b.adjust.currentId) - Number(a.adjust.currentSurplus > 0 || !a.adjust.currentId)
+        || Number(b.sameFamily) - Number(a.sameFamily) || b.score - a.score)
+      .slice(0, 8)
+      .map((item) => item.adjust);
+    return {
+      id: row.line.id,
+      name: row.line.name,
+      unit: row.line.unit,
+      qtyOrder: row.line.qtyOrder,
+      bought: row.bought,
+      matched: allLines.filter(({ line }) => line.proposalLineId === row.line.id).map((entry) => toAdjustLine(entry, need)),
+      suggestions,
+    };
+  };
+  const boughtByLine = Object.fromEntries(recon.rows.map((row) => [row.line.id, row.bought]));
+
   return (
     <>
       {header}
@@ -362,7 +411,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
       {canImport ? (
         <section className="panel sq-panel" id="import">
           <div className="panel-heading"><div><p className="eyebrow">GHI NHẬN MUA THỰC TẾ</p><h2>Hoá đơn PDF của Quý {quarter}/{year}</h2></div><small className="sq-muted">Đổi quý ở thanh “Kỳ” phía trên trước khi nhập.</small></div>
-          <InvoiceImport aliases={context.aliases} candidates={context.candidates} quarter={quarter} year={year} />
+          <InvoiceImport aliases={context.aliases} bought={boughtByLine} candidates={context.candidates} quarter={quarter} year={year} />
         </section>
       ) : null}
 
@@ -425,7 +474,10 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                       </td>
                       <td className="num">{qty(row.line.qtyOrder)}</td>
                       <td className="num"><strong>{qty(row.bought)}</strong>{row.bought !== row.line.qtyOrder && row.bought > 0 ? <small className={row.bought < row.line.qtyOrder ? "sq-text-warn" : "sq-muted"}>{row.bought > row.line.qtyOrder ? "+" : ""}{qty(row.bought - row.line.qtyOrder)}</small> : null}</td>
-                      <td><StatusPill status={row.status} /></td>
+                      <td>
+                        <StatusPill status={row.status} />
+                        {canImport ? <ItemAdjust item={adjustFor(row)} options={options} /> : null}
+                      </td>
                       <td><span className="sq-chips">{row.departments.map((dept) => <span className={`sq-chip sq-chip--${dept.status}`} key={dept.department} title={statusLabels[dept.status]}>{dept.department} {qty(dept.target)}→{qty(dept.bought)}</span>)}</span></td>
                       <td className="num">{money(row.line.unitPrice)}</td>
                       <td className="num">{row.avgPrice !== null ? money(row.avgPrice) : "—"}{diff !== null && Math.abs(diff) >= 0.5 ? <small className={diff > 0 ? "sq-up" : "sq-down"}>{diff > 0 ? "▲" : "▼"} {Math.abs(diff).toFixed(1)}%</small> : null}</td>
@@ -485,7 +537,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                       <td className="num">{money(line.unitPriceWithVat)}</td>
                       <td className="num">{money(line.totalWithVat)}</td>
                       <td className="sq-note">{line.invoice.sellerName}<br />{line.invoice.invoiceSerial} #{line.invoice.invoiceNo} · {date(line.invoice.invoiceDate)}</td>
-                      <td><MatchSelect disabled={!canImport} lineId={line.id} options={options} quantity={line.quantity} value={line.proposalLineId} /></td>
+                      <td><MatchSelect disabled={!canImport} lineId={line.id} options={options} quantity={line.quantity} suggested={suggestedFor(line.name)} value={line.proposalLineId} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -534,7 +586,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                                   <td className="num">{qty(line.quantity)} {line.unit}</td>
                                   <td className="num">{money(line.unitPriceWithVat)}</td>
                                   <td className="num">{money(line.totalWithVat)}</td>
-                                  <td>{line.promotional ? "—" : <MatchSelect disabled={!canImport} lineId={line.id} options={options} quantity={line.quantity} value={line.proposalLineId} />}</td>
+                                  <td>{line.promotional ? "—" : <MatchSelect disabled={!canImport} lineId={line.id} options={options} quantity={line.quantity} suggested={suggestedFor(line.name)} value={line.proposalLineId} />}</td>
                                 </tr>
                               ))}
                             </tbody>

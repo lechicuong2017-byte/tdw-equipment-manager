@@ -7,7 +7,7 @@ import { setLineMatchAction, splitLineAction } from "@/app/(protected)/supplies/
 type Option = { id: string; name: string; category: string };
 
 /** Ghép lại một dòng hoá đơn đã lưu với mặt hàng đề xuất (hệ thống nhớ cho các quý sau). */
-export function MatchSelect({ lineId, value, options, disabled, quantity }: { lineId: string; value: string | null; options: Option[]; disabled?: boolean; quantity?: number }) {
+export function MatchSelect({ lineId, value, options, disabled, quantity, suggested = [] }: { lineId: string; value: string | null; options: Option[]; disabled?: boolean; quantity?: number; suggested?: string[] }) {
   const router = useRouter();
   const [current, setCurrent] = useState(value ?? "");
   const [error, setError] = useState("");
@@ -33,9 +33,14 @@ export function MatchSelect({ lineId, value, options, disabled, quantity }: { li
         value={current}
       >
         <option value="">— Ngoài đề xuất —</option>
+        {suggested.length ? (
+          <optgroup label="Gợi ý (cùng loại / giống tên)">
+            {suggested.map((id) => options.find((option) => option.id === id)).filter(Boolean).map((option) => <option key={`s-${option!.id}`} value={option!.id}>★ {option!.name}</option>)}
+          </optgroup>
+        ) : null}
         {(["VPP", "DCVS"] as const).map((category) => (
           <optgroup key={category} label={category === "VPP" ? "Văn phòng phẩm" : "Dụng cụ vệ sinh"}>
-            {options.filter((option) => option.category === category).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+            {options.filter((option) => option.category === category && !suggested.includes(option.id)).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </optgroup>
         ))}
       </select>

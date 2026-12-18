@@ -25,6 +25,11 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bpulppy\b/g, "pulppi"],
   [/\banan\b/g, "an an"],
   [/\blifebuoy\b/g, "lifebouy"],
+  // Phiếu đề xuất gọi "xịt đa năng", hoá đơn siêu thị ghi "nước lau đa năng".
+  [/\b(?:binh |chai )?xit (?:lau )?da nang\b/g, "nuoc lau da nang"],
+  [/\bnuoc xit da nang\b/g, "nuoc lau da nang"],
+  [/\bkhan lau da nang\b/g, "khan lau"],
+  [/\bbao rac\b/g, "tui rac"],
 ];
 const MEASURE = /^\d+(?:[.,]\d+)?(?:mm|cm|m|g|gr|kg|ml|l|lit|gsm|to|t|tb|gb|w|v|x\d+.*)$/;
 
@@ -45,7 +50,21 @@ function tokens(name: string) {
 }
 
 function sizes(name: string) {
-  return (itemKey(name).match(/\d+/g) ?? []).map(Number).filter((value) => value >= 20 && value <= 2000);
+  const key = itemKey(name);
+  // "cỡ 64" trên phiếu đề xuất là kích cỡ chính; các số khác ("15 cái x 2 lốc") chỉ là quy cách.
+  const declared = key.match(/\bco (\d{2,4})\b/);
+  if (declared) return [Number(declared[1])];
+  return (key.match(/\d+/g) ?? []).map(Number).filter((value) => value >= 20 && value <= 2000);
+}
+
+/** Kích cỡ chính của mặt hàng (vd. túi rác 64x78 → 64, "cỡ 64" → 64). */
+export function primarySize(name: string): number | null {
+  return sizes(name)[0] ?? null;
+}
+
+/** Nhóm hàng: hai từ đầu có nghĩa sau chuẩn hoá — "túi rác", "khăn lau", "nước lau"… */
+export function family(name: string) {
+  return tokens(name).filter((token) => !/\d/.test(token)).slice(0, 2).join(" ");
 }
 
 function nearlyEqual(a: string, b: string) {
@@ -135,6 +154,80 @@ export function bestMatch(name: string, candidates: MatchCandidate[], aliases: M
     }
   }
   return best && bestScore >= 0.5 ? { candidate: best, score: bestScore, fromAlias: false } : null;
+}
+
+export type RankedCandidate<T extends MatchCandidate = MatchCandidate> = {
+  candidate: T;
+  score: number;
+  sameFamily: boolean;
+  sameSize: boolean;
+  fromAlias: boolean;
+};
+
+/** Xếp hạng các mặt hàng đề xuất có thể ứng với một tên trên hoá đơn (cùng nhóm hàng được ưu tiên). */
+export function rankCandidates<T extends MatchCandidate>(name: string, candidates: T[], aliases: Map<string, string>, limit = 6): RankedCandidate<T>[] {
+  const alias = aliases.get(itemKey(name));
+  const fam = family(name);
+  const size = primarySize(name);
+  return candidates
+    .map((candidate) => {
+      const sameFamily = Boolean(fam) && family(candidate.name) === fam;
+      const candidateSize = primarySize(candidate.name);
+      const sameSize = size !== null && candidateSize !== null && size === candidateSize;
+      const fromAlias = alias === candidate.key;
+      const score = fromAlias ? 2 : similarity(name, candidate.name) + (sameFamily ? 0.15 : 0) + (sameFamily && sameSize ? 0.1 : 0);
+      return { candidate, score: Math.round(score * 1000) / 1000, sameFamily, sameSize, fromAlias };
+    })
+    .filter((item) => item.fromAlias || item.sameFamily || item.score >= 0.35)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+export type SplitPart = { candidateId: string; qty: number };
+
+/**
+ * Gợi ý chia một dòng hoá đơn khi mặt hàng đang ghép đã đủ mà mặt hàng cùng nhóm vẫn còn thiếu
+ * (vd. 21 khăn lau = 11 khăn lau bàn + 10 khăn lau tủ điện; túi rác 64x78 ×4 = 2 màu đen + 2 sinh học cỡ 64).
+ * `remaining` là số còn cần của từng mặt hàng SAU khi tính các dòng đã ghép (âm = đang dư); hàm trừ dần khi gợi ý.
+ */
+export function suggestSplit<T extends MatchCandidate>(
+  line: { name: string; quantity: number; candidateId: string | null },
+  candidates: T[],
+  remaining: Map<string, number>,
+): SplitPart[] | null {
+  const fam = family(line.name);
+  if (!fam || line.quantity <= 0) return null;
+  const size = primarySize(line.name);
+  const current = line.candidateId;
+  // Số có thể chuyển đi: phần dư của mặt hàng đang ghép (hoặc cả dòng nếu chưa ghép).
+  let movable = current ? Math.min(line.quantity, Math.max(0, -(remaining.get(current) ?? 0))) : line.quantity;
+  if (movable <= 0) return null;
+  const others = candidates
+    .filter((candidate) => candidate.id !== current && (remaining.get(candidate.id) ?? 0) > 0 && family(candidate.name) === fam)
+    .map((candidate) => {
+      const candidateSize = primarySize(candidate.name);
+      // Cùng cỡ trước, rồi cỡ gần nhất, rồi giống tên nhất.
+      const sizeGap = size !== null && candidateSize !== null ? Math.abs(size - candidateSize) : 10;
+      return { candidate, sizeGap, score: similarity(line.name, candidate.name) };
+    })
+    .filter((item) => item.sizeGap <= 15)
+    .sort((a, b) => a.sizeGap - b.sizeGap || b.score - a.score);
+  if (!others.length) return null;
+  const parts: SplitPart[] = [];
+  for (const { candidate } of others) {
+    if (movable <= 0) break;
+    const take = Math.min(movable, remaining.get(candidate.id) ?? 0);
+    if (take <= 0) continue;
+    parts.push({ candidateId: candidate.id, qty: take });
+    movable -= take;
+  }
+  if (!parts.length) return null;
+  const moved = parts.reduce((sum, part) => sum + part.qty, 0);
+  if (current && line.quantity - moved > 0) parts.unshift({ candidateId: current, qty: line.quantity - moved });
+  else if (!current && line.quantity - moved > 0) parts.push({ candidateId: "", qty: line.quantity - moved });
+  for (const part of parts) if (part.candidateId) remaining.set(part.candidateId, (remaining.get(part.candidateId) ?? 0) - part.qty);
+  if (current) remaining.set(current, (remaining.get(current) ?? 0) + moved);
+  return parts.length > 1 || parts[0].candidateId !== current ? parts : null;
 }
 
 /** "HCNS 9\nTCKT 15 SX-VH 4" → [{HCNS,9},{TCKT,15},{SX-VH,4}] */

@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { checkExistingInvoices, saveInvoicesAction } from "@/app/(protected)/supplies/quarter-actions";
 import { parseInvoiceText, type ParsedInvoice, type PdfPageText } from "@/lib/supply-invoice-parser";
-import { bestMatch, itemKey } from "@/lib/supply-quarter/matching";
+import { bestMatch, itemKey, rankCandidates, suggestSplit, type SplitPart } from "@/lib/supply-quarter/matching";
 
 type Candidate = { id: string; name: string; key: string; category?: string; unit: string; qtyOrder: number; unitPrice: number };
-type DraftLine = ParsedInvoice["lines"][number] & { proposalLineId: string | null; score: number | null; removed?: boolean };
+type DraftLine = ParsedInvoice["lines"][number] & { proposalLineId: string | null; score: number | null; removed?: boolean; splitFrom?: string };
 type DraftInvoice = Omit<ParsedInvoice, "lines"> & {
   fileName: string;
   file: File;
@@ -18,6 +18,24 @@ type DraftInvoice = Omit<ParsedInvoice, "lines"> & {
 };
 
 const money = (value: number) => Math.round(value).toLocaleString("vi-VN");
+const qtyText = (value: number) => Number(value.toFixed(2)).toLocaleString("vi-VN");
+
+/** Chia một dòng hoá đơn thành nhiều dòng theo số lượng; tiền chia theo tỷ lệ, dòng đầu nhận phần làm tròn. */
+function splitDraftLine(line: DraftLine, parts: { proposalLineId: string | null; qty: number }[]): DraftLine[] {
+  const out: DraftLine[] = [];
+  let restTotal = line.totalWithVat;
+  let restAmount = line.amount;
+  parts.forEach((part, index) => {
+    const last = index === parts.length - 1;
+    const ratio = line.quantity ? part.qty / line.quantity : 0;
+    const totalWithVat = last ? restTotal : Math.round(line.totalWithVat * ratio);
+    const amount = last ? restAmount : Math.round(line.amount * ratio);
+    restTotal -= totalWithVat;
+    restAmount -= amount;
+    out.push({ ...line, quantity: part.qty, totalWithVat, amount, proposalLineId: part.proposalLineId, score: part.proposalLineId ? 1 : null, splitFrom: line.name });
+  });
+  return out;
+}
 const MAX_FILES = 10;
 
 async function readPdf(file: File): Promise<PdfPageText[]> {
@@ -42,11 +60,14 @@ export function InvoiceImport({
   quarter,
   candidates,
   aliases,
+  bought = {},
 }: {
   year: number;
   quarter: number;
   candidates: Candidate[];
   aliases: Record<string, string>;
+  /** Số đã mua trong quý từ các lượt nhập trước, theo mặt hàng đề xuất. */
+  bought?: Record<string, number>;
 }) {
   const router = useRouter();
   const [drafts, setDrafts] = useState<DraftInvoice[]>([]);
@@ -137,6 +158,66 @@ export function InvoiceImport({
     }));
 
   const included = drafts.filter((item) => item.include && !item.error);
+
+  // Số còn cần của từng mặt hàng đề xuất sau các dòng đang ghép (âm = dư).
+  const remaining = useMemo(() => {
+    const map = new Map(candidates.map((item) => [item.id, item.qtyOrder - (bought[item.id] ?? 0)]));
+    for (const invoice of drafts) {
+      if (!invoice.include || invoice.error) continue;
+      for (const line of invoice.lines) {
+        if (line.removed || line.promotional || !line.proposalLineId) continue;
+        map.set(line.proposalLineId, (map.get(line.proposalLineId) ?? 0) - line.quantity);
+      }
+    }
+    return map;
+  }, [drafts, candidates, bought]);
+
+  // Gợi ý chia dòng: hàng cùng nhóm (túi rác, khăn lau…) mà mặt hàng đang ghép đã đủ, mặt hàng khác còn thiếu.
+  const splitHints = useMemo(() => {
+    const working = new Map(remaining);
+    const hints = new Map<string, SplitPart[]>();
+    drafts.forEach((invoice, invoiceIndex) => {
+      if (!invoice.include || invoice.error) return;
+      invoice.lines.forEach((line, lineIndex) => {
+        if (line.removed || line.promotional) return;
+        const parts = suggestSplit({ name: line.name, quantity: line.quantity, candidateId: line.proposalLineId }, candidates, working);
+        if (parts) hints.set(`${invoiceIndex}:${lineIndex}`, parts);
+      });
+    });
+    return hints;
+  }, [drafts, candidates, remaining]);
+
+  const applySplit = (invoiceIndex: number, lineIndex: number, parts: { proposalLineId: string | null; qty: number }[]) =>
+    setDrafts((current) => current.map((item, index) => {
+      if (index !== invoiceIndex) return item;
+      const lines = [...item.lines];
+      lines.splice(lineIndex, 1, ...splitDraftLine(item.lines[lineIndex], parts));
+      return { ...item, lines };
+    }));
+
+  const applyAllHints = () => {
+    // Áp từ cuối lên để chỉ số dòng không lệch.
+    const entries = [...splitHints.entries()].map(([key, parts]) => ({ key: key.split(":").map(Number), parts })).sort((a, b) => b.key[0] - a.key[0] || b.key[1] - a.key[1]);
+    setDrafts((current) => {
+      const next = current.map((item) => ({ ...item, lines: [...item.lines] }));
+      for (const { key: [invoiceIndex, lineIndex], parts } of entries) {
+        const invoice = next[invoiceIndex];
+        invoice.lines.splice(lineIndex, 1, ...splitDraftLine(invoice.lines[lineIndex], parts.map((part) => ({ proposalLineId: part.candidateId || null, qty: part.qty }))));
+      }
+      return next;
+    });
+  };
+
+  const manualSplit = (invoiceIndex: number, lineIndex: number) => {
+    const line = drafts[invoiceIndex].lines[lineIndex];
+    const answer = window.prompt(`Tách bao nhiêu (trên ${line.quantity} ${line.unit}) sang một dòng mới để ghép với mặt hàng khác?`, "");
+    const amount = Number(String(answer ?? "").replace(",", "."));
+    if (!answer || !(amount > 0 && amount < line.quantity)) return;
+    applySplit(invoiceIndex, lineIndex, [{ proposalLineId: line.proposalLineId, qty: line.quantity - amount }, { proposalLineId: null, qty: amount }]);
+  };
+
+  const nameOf = (id: string) => candidates.find((item) => item.id === id)?.name ?? "Ngoài đề xuất";
+  const stillShort = candidates.filter((item) => (remaining.get(item.id) ?? 0) > 0);
   const matchedLines = included.flatMap((item) => item.lines.filter((line) => !line.removed && !line.promotional));
   const unmatched = matchedLines.filter((line) => !line.proposalLineId).length;
 
@@ -186,16 +267,28 @@ export function InvoiceImport({
     });
   };
 
-  const options = (
-    <>
-      <option value="">— Ngoài đề xuất —</option>
-      {(["VPP", "DCVS"] as const).map((category) => byCategory(category).length ? (
-        <optgroup key={category} label={category === "VPP" ? "Văn phòng phẩm" : "Dụng cụ vệ sinh"}>
-          {byCategory(category).map((item) => <option key={item.id} value={item.id}>{item.name} ({item.qtyOrder} {item.unit})</option>)}
-        </optgroup>
-      ) : null)}
-    </>
-  );
+  const needLabel = (id: string) => {
+    const left = remaining.get(id) ?? 0;
+    return left > 0 ? `còn cần ${qtyText(left)}` : left < 0 ? `dư ${qtyText(-left)}` : "đủ";
+  };
+  const optionsFor = (line: DraftLine) => {
+    const ranked = rankCandidates(line.name, candidates, aliasMap, 5);
+    return (
+      <>
+        <option value="">— Ngoài đề xuất —</option>
+        {ranked.length ? (
+          <optgroup label="Gợi ý (cùng loại / giống tên)">
+            {ranked.map(({ candidate }) => <option key={`s-${candidate.id}`} value={candidate.id}>★ {candidate.name} · {needLabel(candidate.id)}</option>)}
+          </optgroup>
+        ) : null}
+        {(["VPP", "DCVS"] as const).map((category) => byCategory(category).length ? (
+          <optgroup key={category} label={category === "VPP" ? "Văn phòng phẩm" : "Dụng cụ vệ sinh"}>
+            {byCategory(category).filter((item) => !ranked.some((r) => r.candidate.id === item.id)).map((item) => <option key={item.id} value={item.id}>{item.name} · {needLabel(item.id)}</option>)}
+          </optgroup>
+        ) : null)}
+      </>
+    );
+  };
 
   return (
     <div className="sq-import">
@@ -210,6 +303,25 @@ export function InvoiceImport({
       {progress ? <p className="sq-hint">{progress}</p> : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {message ? <p className="sq-ok" role="status">{message}</p> : null}
+
+      {drafts.length && (splitHints.size || stillShort.length) ? (
+        <div className="sq-plan">
+          {splitHints.size ? (
+            <p className="sq-info">
+              💡 {splitHints.size} dòng nên chia cho mặt hàng cùng loại còn thiếu (vd. khăn lau, túi rác cùng cỡ).
+              <button className="secondary-button" onClick={applyAllHints} type="button">Áp dụng tất cả gợi ý</button>
+            </p>
+          ) : null}
+          {stillShort.length ? (
+            <details>
+              <summary>Còn {stillShort.length} mặt hàng đề xuất chưa đủ sau lượt này</summary>
+              <span className="sq-chips">
+                {stillShort.map((item) => <span className="sq-chip sq-chip--short" key={item.id}>{item.name} · thiếu {qtyText(remaining.get(item.id) ?? 0)} {item.unit}</span>)}
+              </span>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
 
       {drafts.map((invoice, invoiceIndex) => {
         const sum = invoice.lines.filter((line) => !line.removed).reduce((total, line) => total + line.totalWithVat, 0);
@@ -272,12 +384,30 @@ export function InvoiceImport({
                               onChange={(event) => updateLine(invoiceIndex, lineIndex, { proposalLineId: event.target.value || null, score: 1 })}
                               value={line.proposalLineId ?? ""}
                             >
-                              {options}
+                              {optionsFor(line)}
                             </select>
                           )}
                           {line.proposalLineId && line.score !== null && line.score < 0.7 ? <small className="sq-warn-inline">Ghép chưa chắc — kiểm tra lại</small> : null}
+                          {!line.promotional && line.proposalLineId && !line.removed ? (
+                            <small className={(remaining.get(line.proposalLineId) ?? 0) < 0 ? "sq-warn-inline" : "sq-muted"}>
+                              Đề xuất {qtyText(candidates.find((item) => item.id === line.proposalLineId)?.qtyOrder ?? 0)} · {needLabel(line.proposalLineId)}
+                            </small>
+                          ) : null}
+                          {line.splitFrom ? <small className="sq-muted">Tách từ dòng “{line.splitFrom.slice(0, 40)}”</small> : null}
+                          {splitHints.get(`${invoiceIndex}:${lineIndex}`) ? (() => {
+                            const parts = splitHints.get(`${invoiceIndex}:${lineIndex}`)!;
+                            return (
+                              <span className="sq-hint-split">
+                                💡 Gợi ý chia: {parts.map((part) => `${qtyText(part.qty)} → ${part.candidateId ? nameOf(part.candidateId) : "ngoài đề xuất"}`).join(" · ")}
+                                <button className="text-button" onClick={() => applySplit(invoiceIndex, lineIndex, parts.map((part) => ({ proposalLineId: part.candidateId || null, qty: part.qty })))} type="button">Áp dụng</button>
+                              </span>
+                            );
+                          })() : null}
                         </td>
-                        <td>
+                        <td className="sq-line-tools">
+                          {!line.promotional && !line.removed && line.quantity > 1 ? (
+                            <button className="text-button" onClick={() => manualSplit(invoiceIndex, lineIndex)} title="Tách dòng để ghép một phần với mặt hàng khác" type="button">Tách</button>
+                          ) : null}
                           <button aria-label={line.removed ? "Lấy lại dòng" : "Bỏ dòng"} className="text-button" onClick={() => updateLine(invoiceIndex, lineIndex, { removed: !line.removed })} type="button">
                             {line.removed ? "↺" : "✕"}
                           </button>
