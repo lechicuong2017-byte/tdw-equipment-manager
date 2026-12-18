@@ -55,6 +55,23 @@ function one<T>(value: T | T[] | null | undefined): T | undefined {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
+/**
+ * Bỏ các hợp đồng đã được "nối tiếp" bằng một hợp đồng mới của cùng xe, kể cả khi người dùng
+ * tạo hợp đồng mới thay vì bấm "Gia hạn" và đặt tên/loại khác (vd. "Vật chất + TNDS" → "TNDS").
+ * Coi là nối tiếp khi hợp đồng mới hết hạn muộn hơn và bắt đầu từ khoảng 60 ngày trước ngày
+ * hết hạn của hợp đồng cũ trở về sau. Hợp đồng song song mua từ trước (bắt đầu sớm hơn nhiều)
+ * không bị tính, nên mỗi loại bảo hiểm riêng vẫn được nhắc đúng hạn của nó.
+ */
+const CONTINUATION_WINDOW_DAYS = 60;
+function notSuperseded(rows: Row[], vehicleKey: (row: Row) => string = (row) => String(row.vehicle_id)) {
+  return rows.filter((row) => !rows.some((other) => {
+    if (other === row || vehicleKey(other) !== vehicleKey(row)) return false;
+    if (String(other.expires_on) <= String(row.expires_on)) return false;
+    if (!other.starts_on) return true; // không có ngày bắt đầu (đăng kiểm): bản mới hơn là đủ
+    return daysBetween(String(row.expires_on), String(other.starts_on)) >= -CONTINUATION_WINDOW_DAYS;
+  }));
+}
+
 function latestBy(rows: Row[], key: (row: Row) => string) {
   const map = new Map<string, Row>();
   for (const row of rows) {
@@ -154,8 +171,8 @@ async function vehicleNotifications(db: Db, today: string): Promise<AppNotificat
   const vehicleSelect = "vehicles(id,vehicle_code,vehicle_name,license_plate,deleted_at)";
   const [inspections, insurances, tolls] = await Promise.all([
     db.from("vehicle_inspections").select(`id,vehicle_id,expires_on,reminder_days,${vehicleSelect}`).is("archived_at", null).limit(1000),
-    db.from("vehicle_insurances").select(`id,vehicle_id,insurance_name,insurance_type,expires_on,reminder_days,${vehicleSelect}`).is("archived_at", null).limit(1000),
-    db.from("vehicle_toll_quarterly_passes").select("id,vehicle_id,license_plate,toll_station,expires_on").gte("expires_on", recentFrom).limit(1000),
+    db.from("vehicle_insurances").select(`id,vehicle_id,insurance_name,insurance_type,starts_on,expires_on,reminder_days,${vehicleSelect}`).is("archived_at", null).limit(1000),
+    db.from("vehicle_toll_quarterly_passes").select("id,vehicle_id,license_plate,toll_station,starts_on,expires_on").gte("expires_on", recentFrom).limit(1000),
   ]);
 
   type Vehicle = { id: string; vehicle_code?: string; vehicle_name?: string; license_plate?: string; deleted_at?: string | null };
@@ -177,7 +194,7 @@ async function vehicleNotifications(db: Db, today: string): Promise<AppNotificat
       href: "/vehicles?section=inspections",
     });
   }
-  for (const item of latestBy(insurances.data ?? [], (row) => `${row.vehicle_id}:${row.insurance_type ?? ""}`)) {
+  for (const item of notSuperseded(insurances.data ?? [])) {
     const vehicle = one(item.vehicles) as Vehicle | undefined;
     if (vehicle?.deleted_at) continue;
     const days = daysBetween(today, item.expires_on);
@@ -193,7 +210,7 @@ async function vehicleNotifications(db: Db, today: string): Promise<AppNotificat
       href: "/vehicles?section=insurance",
     });
   }
-  for (const item of latestBy(tolls.data ?? [], (row) => `${row.vehicle_id}:${row.toll_station ?? ""}`)) {
+  for (const item of notSuperseded(tolls.data ?? [], (row) => String(row.vehicle_id || row.license_plate))) {
     const days = daysBetween(today, item.expires_on);
     if (days > TOLL_SOON_DAYS) continue;
     const severity = days < 0 ? "overdue" : "soon";
