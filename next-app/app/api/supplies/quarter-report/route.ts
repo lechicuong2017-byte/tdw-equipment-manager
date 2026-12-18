@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { NextRequest, NextResponse } from "next/server";
 import { can, hasModule, requireAccess } from "@/lib/auth";
 import { categoryLabels } from "@/lib/supply-quarter/db";
-import { getInvoices, itemSummary, pricePoints, reconcile, statusLabels } from "@/lib/supply-quarter/service";
+import { getInvoices, isSkipped, itemSummary, pricePoints, reconcile, statusLabels } from "@/lib/supply-quarter/service";
 import { addVehicleReportHeader } from "@/lib/vehicle-report-brand";
 
 export const runtime = "nodejs";
@@ -102,7 +102,8 @@ export async function GET(request: NextRequest) {
     for (const row of data.rows) {
       const added = items.addRow([`Q${quarter}`, categoryLabels[row.line.category], row.line.name, row.line.unit, row.line.qtyOrder, row.bought, row.bought - row.line.qtyOrder,
         statusLabels[row.status], row.departments.map((dept) => `${dept.department} ${dept.target}→${dept.bought}`).join(", "), row.line.unitPrice, row.avgPrice ?? "",
-        row.line.estCost, row.spent, row.sellers.join(", "), row.line.deviationNote]);
+        isSkipped(row.status) ? 0 : row.line.estCost, row.spent, row.sellers.join(", "),
+        [row.line.deviationNote, isSkipped(row.status) && row.line.skipReason ? `Lý do: ${row.line.skipReason}` : ""].filter(Boolean).join(" · ")]);
       styleBody(added, index++, [10, 11, 12, 13]);
       if (row.status === "short" || row.status === "none") added.getCell(8).font = { bold: true, color: { argb: "FFB42318" } };
     }
@@ -127,7 +128,7 @@ export async function GET(request: NextRequest) {
   for (const { quarter, data } of recon) {
     const rows = data.rows.flatMap((row) => row.departments.map((dept) => ({ row, dept }))).sort((a, b) => a.dept.department.localeCompare(b.dept.department));
     for (const { row, dept } of rows) {
-      const added = depts.addRow([`Q${quarter}`, dept.department, categoryLabels[row.line.category], row.line.name, row.line.unit, dept.requested, dept.target, dept.bought, Math.max(0, dept.target - dept.bought), statusLabels[dept.status], dept.target * row.line.unitPrice,
+      const added = depts.addRow([`Q${quarter}`, dept.department, categoryLabels[row.line.category], row.line.name, row.line.unit, dept.requested, dept.target, dept.bought, Math.max(0, dept.target - dept.bought), statusLabels[dept.status], isSkipped(dept.status) ? 0 : dept.target * row.line.unitPrice,
         dept.requested !== dept.target ? row.line.deviationNote : ""]);
       styleBody(added, index++, [11]);
     }

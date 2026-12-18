@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { assignLineAction, updateLineAction } from "@/app/(protected)/supplies/quarter-actions";
+import { assignLineAction, setPurchaseStatusAction, updateLineAction } from "@/app/(protected)/supplies/quarter-actions";
 import { MatchSelect } from "@/components/supply-quarter/match-select";
 
 export type AdjustLine = {
@@ -22,6 +22,8 @@ export type AdjustLine = {
 
 export type AdjustItem = {
   id: string;
+  purchaseStatus: "buy" | "not_buy" | "not_approved";
+  skipReason: string;
   name: string;
   unit: string;
   qtyOrder: number;
@@ -111,6 +113,44 @@ function SuggestionLine({ line, targetId, unit }: { line: AdjustLine; targetId: 
   );
 }
 
+function PurchaseStatusPicker({ item }: { item: AdjustItem }) {
+  const router = useRouter();
+  const [status, setStatus] = useState(item.purchaseStatus);
+  const [reason, setReason] = useState(item.skipReason);
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
+  const changed = status !== item.purchaseStatus || (status !== "buy" && reason !== item.skipReason);
+  return (
+    <div className="sq-buy-picker">
+      <span className="sq-segment" role="group" aria-label="Tình trạng mua">
+        {([["buy", "Mua trong quý"], ["not_buy", "Không mua trong quý"], ["not_approved", "Chưa được duyệt"]] as const).map(([value, label]) => (
+          <button className={status === value ? "is-active" : ""} disabled={pending} key={value} onClick={() => setStatus(value)} type="button">{label}</button>
+        ))}
+      </span>
+      {status !== "buy" ? (
+        <input aria-label="Lý do" className="sq-buy-reason-input" maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="Lý do (tuỳ chọn), vd. còn tồn đủ dùng" value={reason} />
+      ) : null}
+      {status !== "buy" ? <small className="sq-muted">Không tính thiếu và không cộng vào chi phí dự kiến của quý (nếu đã có hoá đơn ghép thì vẫn đối chiếu bình thường).</small> : null}
+      {changed ? (
+        <button
+          className="primary-button sq-btn-sm"
+          disabled={pending}
+          onClick={() => startTransition(async () => {
+            setError("");
+            const result = await setPurchaseStatusAction(item.id, status, reason);
+            if (!result.ok) setError(result.error);
+            else router.refresh();
+          })}
+          type="button"
+        >
+          {pending ? "Đang lưu…" : "Lưu tình trạng"}
+        </button>
+      ) : null}
+      {error ? <small className="sq-warn-inline">{error}</small> : null}
+    </div>
+  );
+}
+
 /** Nút "Điều chỉnh" trên mỗi mặt hàng: sửa dòng hoá đơn đã ghép, lấy hàng từ dòng cùng loại. */
 export function ItemAdjust({ item, options }: { item: AdjustItem; options: Option[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -131,6 +171,8 @@ export function ItemAdjust({ item, options }: { item: AdjustItem; options: Optio
             </div>
             <button aria-label="Đóng" className="text-button" onClick={() => dialog.current?.close()} type="button">✕</button>
           </header>
+
+          <PurchaseStatusPicker item={item} />
 
           <h4>Dòng hoá đơn đang ghép ({item.matched.length})</h4>
           {item.matched.length ? (

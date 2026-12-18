@@ -10,7 +10,7 @@ import { PriceCompare } from "@/components/supply-quarter/price-compare";
 import { ItemSummaryTable } from "@/components/supply-quarter/item-summary";
 import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
-import { categoryLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
+import { categoryLabels, purchaseStatusLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
 import { family, foldText, rankCandidates, similarity } from "@/lib/supply-quarter/matching";
 import { AddInvoiceLine, AddProposalLine, InvoiceHeaderEdit, InvoiceLineActions, ProposalLineActions } from "@/components/supply-quarter/line-editors";
 import { ItemAdjust, type AdjustItem, type AdjustLine } from "@/components/supply-quarter/item-adjust";
@@ -24,6 +24,7 @@ import {
   pricePoints,
   reconcile,
   statusLabels,
+  isSkipped,
   type ItemStatus,
 } from "@/lib/supply-quarter/service";
 import { deleteBatchAction, deleteInvoiceAction, deleteProposalAction } from "./quarter-actions";
@@ -183,7 +184,8 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   // ---------- Tổng quan ----------
   if (section === "overview") {
     const { totals } = recon;
-    const percent = totals.items ? Math.round((totals.enough + totals.over) / totals.items * 100) : 0;
+    const counted = totals.items - totals.skipped;
+    const percent = counted ? Math.round((totals.enough + totals.over) / counted * 100) : 0;
     return (
       <>
         {header}
@@ -191,9 +193,9 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
         {periodBar}
         <section className="metric-grid supply-metric-grid">
           <article className="metric-card supply-metric supply-metric--amber"><span><AppIcon name="assets" /></span><small>Đề xuất Q{quarter}/{year}</small><strong>{totals.items}</strong><p>{proposals.map((proposal) => `${proposal.category} ${proposal.lines.length}`).join(" · ") || "Chưa nhập đề xuất"}</p></article>
-          <article className="metric-card supply-metric supply-metric--blue"><span><AppIcon name="value" /></span><small>Chi phí dự kiến</small><strong>{money(totals.estimated)} đ</strong><p>Theo đơn giá đã thuế trong đề xuất</p></article>
+          <article className="metric-card supply-metric supply-metric--blue"><span><AppIcon name="value" /></span><small>Chi phí dự kiến</small><strong>{money(totals.estimated)} đ</strong><p>{totals.skipped ? `Không tính ${totals.skipped} mặt hàng không mua / chưa duyệt (${money(totals.skippedEstimated)} đ)` : "Theo đơn giá đã thuế trong đề xuất"}</p></article>
           <article className="metric-card supply-metric supply-metric--green"><span><AppIcon name="reports" /></span><small>Thực mua (hoá đơn)</small><strong>{money(totals.spent)} đ</strong><p>{totals.estimated ? `${Math.round(totals.spent / totals.estimated * 100)}% so với dự kiến` : "—"}{totals.extraSpent ? ` · ngoài đề xuất ${money(totals.extraSpent)} đ` : ""}</p></article>
-          <article className="metric-card supply-metric supply-metric--violet"><span><AppIcon name="health" /></span><small>Đã đủ</small><strong>{percent}%</strong><p>{totals.enough + totals.over} đủ · {totals.short} thiếu · {totals.none} chưa mua</p></article>
+          <article className="metric-card supply-metric supply-metric--violet"><span><AppIcon name="health" /></span><small>Đã đủ</small><strong>{percent}%</strong><p>{totals.enough + totals.over} đủ · {totals.short} thiếu · {totals.none} chưa mua{totals.skipped ? ` · ${totals.skipped} không mua/chưa duyệt` : ""}</p></article>
         </section>
         <section className="sq-overview-grid">
           <article className="panel sq-panel">
@@ -287,12 +289,13 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                   <thead><tr><th>#</th><th>Tên hàng</th><th>ĐVT</th><th className="num">Đề xuất</th><th className="num">Tồn</th><th className="num">Đặt mua</th><th>Bộ phận</th><th className="num">Đơn giá</th><th className="num">Dự kiến</th><th>Ghi chú</th>{canImport ? <th /> : null}</tr></thead>
                   <tbody>
                     {proposal.lines.map((line) => (
-                      <tr key={line.id}>
+                      <tr className={line.purchaseStatus !== "buy" ? "is-skipped" : ""} key={line.id}>
                         <td>{line.lineNo}</td>
                         <td>
                           <strong>{line.name}</strong>
                           {line.approval ? <small className="sq-muted">{line.approval}</small> : null}
                           {line.deviationNote ? <small className="sq-dev-note">Ghi chú lệch: {line.deviationNote}</small> : null}
+                          {line.purchaseStatus !== "buy" ? <small><span className={`sq-status sq-status--${line.purchaseStatus}`}>{purchaseStatusLabels[line.purchaseStatus]}</span>{line.skipReason ? <span className="sq-muted"> · {line.skipReason}</span> : null}</small> : null}
                         </td>
                         <td>{line.unit}</td>
                         <td className="num">{qty(line.qtyProposed)}</td>
@@ -338,13 +341,13 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   const rows = recon.rows.filter((row) =>
     (!catFilter || row.line.category === catFilter)
     && (!deptFilter || row.departments.some((dept) => dept.department === deptFilter))
-    && (!statusFilter || (statusFilter === "short" ? row.status === "short" || row.status === "none" : row.status === statusFilter))
+    && (!statusFilter || (statusFilter === "short" ? row.status === "short" || row.status === "none" : statusFilter === "skip" ? isSkipped(row.status) : row.status === statusFilter))
     && (!needle || foldText(row.line.name).includes(needle))
     && (!sellerFilter || row.sellers.includes(sellerFilter)));
   const extras = recon.extras.filter((line) => (!needle || foldText(line.name).includes(needle)) && (!sellerFilter || line.invoice.sellerName === sellerFilter) && (!statusFilter || statusFilter === "extra") && !catFilter && !deptFilter);
   const deptRows = recon.rows.flatMap((row) => row.departments.map((dept) => ({ row, dept })))
     .filter(({ row, dept }) => (!catFilter || row.line.category === catFilter) && (!deptFilter || dept.department === deptFilter)
-      && (!statusFilter || (statusFilter === "short" ? dept.status === "short" || dept.status === "none" : dept.status === statusFilter))
+      && (!statusFilter || (statusFilter === "short" ? dept.status === "short" || dept.status === "none" : statusFilter === "skip" ? isSkipped(dept.status) : dept.status === statusFilter))
       && (!needle || foldText(row.line.name).includes(needle)))
     .sort((a, b) => a.dept.department.localeCompare(b.dept.department) || a.row.line.lineNo - b.row.line.lineNo);
   const PAGE_SIZE = 25;
@@ -398,6 +401,8 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
       .map((item) => item.adjust);
     return {
       id: row.line.id,
+      purchaseStatus: row.line.purchaseStatus,
+      skipReason: row.line.skipReason,
       name: row.line.name,
       unit: row.line.unit,
       qtyOrder: row.line.qtyOrder,
@@ -432,6 +437,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
           <Link className={`sq-summary-item sq-summary-item--enough ${statusFilter === "enough" ? "is-active" : ""}`} href={filterHref({ status: "enough" })}><strong>{recon.totals.enough}</strong><small>Đủ</small></Link>
           <Link className={`sq-summary-item sq-summary-item--short ${statusFilter === "short" ? "is-active" : ""}`} href={filterHref({ status: "short" })}><strong>{recon.totals.short + recon.totals.none}</strong><small>Thiếu / chưa mua</small></Link>
           <Link className={`sq-summary-item sq-summary-item--over ${statusFilter === "over" ? "is-active" : ""}`} href={filterHref({ status: "over" })}><strong>{recon.totals.over}</strong><small>Vượt</small></Link>
+          {recon.totals.skipped ? <Link className={`sq-summary-item sq-summary-item--skip ${statusFilter === "skip" ? "is-active" : ""}`} href={filterHref({ status: "skip" })}><strong>{recon.totals.skipped}</strong><small>Không mua / chưa duyệt</small></Link> : null}
           <Link className={`sq-summary-item sq-summary-item--extra ${statusFilter === "extra" ? "is-active" : ""}`} href={filterHref({ status: "extra", view: "items" })}><strong>{recon.extras.length}</strong><small>Ngoài đề xuất</small></Link>
           <div className="sq-summary-item"><strong>{money(recon.totals.spent)}</strong><small>Thực mua / {money(recon.totals.estimated)} dự kiến</small></div>
         </div>
@@ -449,7 +455,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
             <select defaultValue={deptFilter} name="dept"><option value="">Tất cả bộ phận</option>{allDepartments.map((item) => <option key={item}>{item}</option>)}</select>
           </label>
           <label><span>Tình trạng</span>
-            <select defaultValue={statusFilter} name="status"><option value="">Tất cả</option><option value="enough">Đủ</option><option value="short">Thiếu / chưa mua</option><option value="over">Vượt</option><option value="extra">Ngoài đề xuất</option></select>
+            <select defaultValue={statusFilter} name="status"><option value="">Tất cả</option><option value="enough">Đủ</option><option value="short">Thiếu / chưa mua</option><option value="over">Vượt</option><option value="skip">Không mua / chưa duyệt</option><option value="extra">Ngoài đề xuất</option></select>
           </label>
           <label><span>Nhà cung cấp</span>
             <select defaultValue={sellerFilter} name="seller"><option value="">Tất cả</option>{sellers.map((item) => <option key={item}>{item}</option>)}</select>
@@ -472,9 +478,10 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                 {(paged as typeof rows).map((row) => {
                   const diff = row.avgPrice !== null && row.line.unitPrice ? (row.avgPrice - row.line.unitPrice) / row.line.unitPrice * 100 : null;
                   return (
-                    <tr key={row.line.id}>
+                    <tr className={isSkipped(row.status) ? "is-skipped" : ""} key={row.line.id}>
                       <td>
                         <strong>{row.line.name}</strong><small className="sq-muted">{categoryLabels[row.line.category]} · {row.line.unit}</small>
+                        {isSkipped(row.status) && row.line.skipReason ? <small className="sq-muted">Lý do: {row.line.skipReason}</small> : null}
                         {row.line.deviationNote ? <small className="sq-dev-note">Ghi chú lệch: {row.line.deviationNote}</small> : null}
                       </td>
                       <td className="num">{qty(row.line.qtyOrder)}</td>

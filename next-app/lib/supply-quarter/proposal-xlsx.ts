@@ -22,6 +22,9 @@ export type ProposalLineDraft = {
   approvedText: string;
   /** Lý do tổng bộ phận đề nghị khác số duyệt mua (vd. TGĐ duyệt giảm). */
   deviationNote: string;
+  /** Tự nhận từ cột DUYỆT ("không duyệt", "chưa duyệt", "không mua"…); sửa được trước khi lưu. */
+  purchaseStatus: "buy" | "not_buy" | "not_approved";
+  skipReason: string;
   approval: string;
   unitPrice: number;
   estCost: number;
@@ -42,6 +45,13 @@ export type ProposalDraft = {
   totalEstimated: number;
   warnings: string[];
 };
+
+function detectPurchaseStatus(approval: string): { purchaseStatus: ProposalLineDraft["purchaseStatus"]; skipReason: string } {
+  const text = foldText(approval);
+  if (/\b(khong|ko|chua) (duoc )?duyet\b|\btu choi\b/.test(text)) return { purchaseStatus: "not_approved", skipReason: approval.replace(/\s+/g, " ").trim() };
+  if (/\b(khong|ko|chua) mua\b|\bhoan\b|\bquy sau\b|\bdung mua\b/.test(text)) return { purchaseStatus: "not_buy", skipReason: approval.replace(/\s+/g, " ").trim() };
+  return { purchaseStatus: "buy", skipReason: "" };
+}
 
 function cellText(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return "";
@@ -177,6 +187,7 @@ export async function parseProposalWorkbook(bytes: Buffer): Promise<ProposalDraf
       approved,
       approvedText,
       deviationNote: "",
+      ...detectPurchaseStatus(cellText(get("approval"))),
       approval: cellText(get("approval")).replace(/\s+/g, " ").trim(),
       unitPrice,
       estCost,

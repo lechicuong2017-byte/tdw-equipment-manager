@@ -124,9 +124,20 @@ const DDL = [
   // 12/2026: ghi chú lệch giữa tổng bộ phận đề nghị và số TGĐ duyệt.
   `ALTER TABLE supply_q_proposal_lines ADD COLUMN IF NOT EXISTS deviation_note TEXT NULL`,
   `ALTER TABLE supply_q_proposal_allocations ADD COLUMN IF NOT EXISTS qty_requested DECIMAL(14,2) NULL`,
+  // Dòng đề xuất không mua trong quý / chưa được duyệt — không tính thiếu, không cộng dự kiến.
+  `ALTER TABLE supply_q_proposal_lines ADD COLUMN IF NOT EXISTS purchase_status VARCHAR(20) NULL`,
+  `ALTER TABLE supply_q_proposal_lines ADD COLUMN IF NOT EXISTS skip_reason VARCHAR(500) NULL`,
 ];
 
 let ready: Promise<void> | null = null;
+export type PurchaseStatus = "buy" | "not_buy" | "not_approved";
+export const purchaseStatusLabels: Record<PurchaseStatus, string> = {
+  buy: "Mua trong quý",
+  not_buy: "Không mua trong quý",
+  not_approved: "Chưa được duyệt",
+};
+export const toPurchaseStatus = (value: unknown): PurchaseStatus => (value === "not_buy" || value === "not_approved" ? value : "buy");
+
 export function ensureSupplyQuarterTables() {
   ready ??= (async () => {
     for (const statement of DDL) await query(getPool(), statement);

@@ -104,7 +104,7 @@ export function ProposalImport({
 
   const save = () => {
     if (!draft) return;
-    const missingNotes = draft.lines.filter((line) => deviates(line) && !line.deviationNote.trim()).length;
+    const missingNotes = draft.lines.filter((line) => line.purchaseStatus === "buy" && deviates(line) && !line.deviationNote.trim()).length;
     if (missingNotes && !window.confirm(`${missingNotes} dòng lệch số lượng chưa có ghi chú lý do. Vẫn lưu?`)) return;
     if (replaces && !window.confirm(`Quý ${quarter}/${year} đã có đề xuất ${category}. Thay bằng file này?`)) return;
     setError("");
@@ -121,8 +121,10 @@ export function ProposalImport({
     });
   };
 
-  const warningCount = draft?.lines.filter((line) => line.warnings.length).length ?? 0;
-  const deviationCount = draft?.lines.filter(deviates).length ?? 0;
+  const warningCount = draft?.lines.filter((line) => line.purchaseStatus === "buy" && line.warnings.length).length ?? 0;
+  const skippedLines = draft?.lines.filter((line) => line.purchaseStatus !== "buy") ?? [];
+  const skippedCost = skippedLines.reduce((sum, line) => sum + line.estCost, 0);
+  const deviationCount = draft?.lines.filter((line) => line.purchaseStatus === "buy" && deviates(line)).length ?? 0;
 
   return (
     <div className="sq-import">
@@ -159,7 +161,8 @@ export function ProposalImport({
         <div className="sq-preview">
           <div className="sq-preview-head">
             <div>
-              <strong>{draft.lines.length} mặt hàng · dự kiến {money(draft.totalEstimated)} đ</strong>
+              <strong>{draft.lines.length} mặt hàng · dự kiến {money(draft.totalEstimated - skippedCost)} đ</strong>
+              {skippedLines.length ? <small className="sq-muted">Không tính {skippedLines.length} dòng không mua / chưa duyệt ({money(skippedCost)} đ)</small> : null}
               <small>
                 {[draft.docNo && `Số ${draft.docNo}`, draft.proposedOn && `ngày ${draft.proposedOn.split("-").reverse().join("/")}`, draft.requester && `đề nghị: ${draft.requester}`, draft.approver && `duyệt: ${draft.approver}`].filter(Boolean).join(" · ")}
               </small>
@@ -189,12 +192,34 @@ export function ProposalImport({
               </thead>
               <tbody>
                 {draft.lines.map((line, index) => (
-                  <tr className={line.warnings.length ? "has-warning" : deviates(line) ? "has-deviation" : ""} key={`${line.lineNo}-${index}`}>
+                  <tr className={line.purchaseStatus !== "buy" ? "is-skipped" : line.warnings.length ? "has-warning" : deviates(line) ? "has-deviation" : ""} key={`${line.lineNo}-${index}`}>
                     <td>{line.lineNo}</td>
                     <td>
                       <strong>{line.name}</strong>
                       {line.approval ? <small className="sq-muted">{line.approval}</small> : null}
-                      {line.warnings.map((item) => <small className="sq-warn-inline" key={item}>{item}</small>)}
+                      {line.purchaseStatus === "buy" ? line.warnings.map((item) => <small className="sq-warn-inline" key={item}>{item}</small>) : null}
+                      <span className="sq-buy-status">
+                        <select
+                          aria-label={`Tình trạng mua ${line.name}`}
+                          className={`sq-buy-select is-${line.purchaseStatus}`}
+                          onChange={(event) => updateLine(index, { purchaseStatus: event.target.value as "buy" | "not_buy" | "not_approved" })}
+                          value={line.purchaseStatus}
+                        >
+                          <option value="buy">Mua trong quý</option>
+                          <option value="not_buy">Không mua trong quý</option>
+                          <option value="not_approved">Chưa được duyệt</option>
+                        </select>
+                        {line.purchaseStatus !== "buy" ? (
+                          <input
+                            aria-label={`Lý do ${line.name}`}
+                            maxLength={500}
+                            onChange={(event) => updateLine(index, { skipReason: event.target.value })}
+                            placeholder="Lý do (tuỳ chọn)"
+                            type="text"
+                            value={line.skipReason}
+                          />
+                        ) : null}
+                      </span>
                     </td>
                     <td>{line.unit}</td>
                     <td className="num">
@@ -218,7 +243,7 @@ export function ProposalImport({
                       <span className="sq-chips">
                         {line.allocations.map((item) => <span className="sq-chip" key={item.department}>{item.department} {item.qty}</span>)}
                       </span>
-                      {deviates(line) ? (
+                      {deviates(line) && line.purchaseStatus === "buy" ? (
                         <div className="sq-deviation">
                           <label>
                             <span>Sau duyệt ({line.qtyOrder}){manualSplit.has(index) ? <button className="text-button" onClick={() => resetSplit(index)} type="button">chia lại theo tỷ lệ</button> : null}</span>

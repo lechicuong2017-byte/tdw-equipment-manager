@@ -76,6 +76,8 @@ function ProposalLineForm({ proposalId, line, nextLineNo, close }: { proposalId:
     approval: line?.approval ?? "Duyệt mua",
     note: line?.note ?? "",
     deviationNote: line?.deviationNote ?? "",
+    purchaseStatus: line?.purchaseStatus ?? "buy",
+    skipReason: line?.skipReason ?? "",
   });
   const [approvedTouched, setApprovedTouched] = useState(false);
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm((current) => ({ ...current, [key]: event.target.value }));
@@ -129,13 +131,25 @@ function ProposalLineForm({ proposalId, line, nextLineNo, close }: { proposalId:
         {deviates ? (
           <label className="span-6"><span>Ghi chú lệch (đề nghị {sumQty(requested)} / duyệt {qtyOrder})</span><input onChange={set("deviationNote")} placeholder={`vd. TGĐ duyệt ${qtyOrder}/${sumQty(requested)}`} value={form.deviationNote} /></label>
         ) : null}
+        <label className="span-2">
+          <span>Tình trạng mua</span>
+          <select onChange={set("purchaseStatus")} value={form.purchaseStatus}>
+            <option value="buy">Mua trong quý</option>
+            <option value="not_buy">Không mua trong quý</option>
+            <option value="not_approved">Chưa được duyệt</option>
+          </select>
+          {form.purchaseStatus !== "buy" ? <small className="sq-muted">Không tính thiếu, không cộng vào dự kiến</small> : null}
+        </label>
+        {form.purchaseStatus !== "buy" ? (
+          <label className="span-4"><span>Lý do</span><input onChange={set("skipReason")} placeholder="vd. Còn tồn kho đủ dùng / TGĐ chưa duyệt" value={form.skipReason} /></label>
+        ) : <div className="span-4" />}
         <label className="span-3"><span>Duyệt</span><textarea onChange={set("approval")} rows={2} value={form.approval} /></label>
         <label className="span-3"><span>Ghi chú</span><textarea onChange={set("note")} rows={2} value={form.note} /></label>
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="sq-actions">
         <button className="secondary-button" onClick={close} type="button">Huỷ</button>
-        <button className="primary-button" disabled={pending || approvedOff} type="submit">{pending ? "Đang lưu…" : line ? "Lưu thay đổi" : "Thêm dòng"}</button>
+        <button className="primary-button" disabled={pending || (approvedOff && form.purchaseStatus === "buy")} type="submit">{pending ? "Đang lưu…" : line ? "Lưu thay đổi" : "Thêm dòng"}</button>
       </div>
     </form>
   );

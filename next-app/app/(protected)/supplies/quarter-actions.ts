@@ -6,6 +6,7 @@ import { can, hasModule, requireAccess } from "@/lib/auth";
 import { parseProposalWorkbook, type ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 import {
   assignInvoiceLine,
+  setPurchaseStatus,
   deleteInvoiceLine,
   deleteProposalLine,
   updateInvoiceHeader,
@@ -70,6 +71,8 @@ const proposalLineSchema = z.object({
   approved: z.array(allocationSchema).max(40).optional(),
   approvedText: z.string().max(500).optional(),
   deviationNote: z.string().max(2000).optional().default(""),
+  purchaseStatus: z.enum(["buy", "not_buy", "not_approved"]).optional().default("buy"),
+  skipReason: z.string().max(500).optional().default(""),
   approval: z.string().max(500),
   unitPrice: z.number().min(0).max(1e12),
   estCost: z.number().min(0).max(1e13),
@@ -285,6 +288,8 @@ const proposalLineInput = z.object({
   approval: z.string().max(500),
   note: z.string().max(4000),
   deviationNote: z.string().max(2000),
+  purchaseStatus: z.enum(["buy", "not_buy", "not_approved"]).default("buy"),
+  skipReason: z.string().max(500).default(""),
 });
 
 export async function saveProposalLineAction(proposalId: string, lineId: string | null, input: unknown): Promise<Result> {
@@ -356,6 +361,17 @@ export async function saveInvoiceHeaderAction(invoiceId: string, input: unknown)
     await updateInvoiceHeader(z.string().uuid().parse(invoiceId), invoiceHeaderInput.parse(input));
     revalidatePath("/supplies");
     return { ok: true, message: "Đã cập nhật hoá đơn." };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setPurchaseStatusAction(lineId: string, status: string, reason: string): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await setPurchaseStatus(z.string().uuid().parse(lineId), z.enum(["buy", "not_buy", "not_approved"]).parse(status), z.string().max(500).parse(reason ?? ""));
+    revalidatePath("/supplies");
+    return { ok: true };
   } catch (error) {
     return fail(error);
   }

@@ -6201,3 +6201,17 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .sq-form-grid .sq-check input { width: auto; }
 .sq-row-actions { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; white-space: nowrap; }
 @media (max-width: 720px) { .sq-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sq-form-grid > label { grid-column: span 2 !important; } }
+.sq-status--not_buy, .sq-status--not_approved { background: #eef1f5; color: #475569; }
+.sq-chip--not_buy, .sq-chip--not_approved { background: #eef1f5; border-color: transparent; color: #64748b; }
+.sq-summary-item--skip strong { color: #64748b; }
+.sq-table tr.is-skipped td { background: #f8fafc; color: #64748b; }
+.sq-table tr.is-skipped td strong { color: #64748b; text-decoration: line-through; text-decoration-color: #cbd5e1; }
+.sq-buy-status { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
+.sq-buy-select { border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.76rem; padding: 0.2rem 0.4rem; }
+.sq-buy-select.is-not_buy, .sq-buy-select.is-not_approved { background: #eef1f5; border-color: #94a3b8; font-weight: 700; }
+.sq-buy-status input { border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.76rem; padding: 0.2rem 0.45rem; min-width: 160px; }
+.sq-buy-picker { background: var(--surface-muted); border-radius: 12px; display: grid; gap: 0.45rem; padding: 0.6rem 0.75rem; }
+.sq-buy-reason { display: flex; gap: 0.4rem; }
+.sq-buy-reason input { border: 1px solid #cbd5e1; border-radius: 8px; flex: 1; font: inherit; font-size: 0.86rem; padding: 0.35rem 0.55rem; }
+.sq-buy-reason-input { border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 0.86rem; padding: 0.35rem 0.55rem; }
+.sq-buy-picker .primary-button { justify-self: start; }

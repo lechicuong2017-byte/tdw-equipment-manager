@@ -3,7 +3,7 @@ import "server-only";
 
 import JSZip from "jszip";
 import { allocate, bestMatch, itemKey, type MatchCandidate } from "@/lib/supply-quarter/matching";
-import { n, readArchive, saveArchive, sql, transaction, uuid, type SupplyCategory } from "@/lib/supply-quarter/db";
+import { n, readArchive, saveArchive, sql, toPurchaseStatus, transaction, uuid, type PurchaseStatus, type SupplyCategory } from "@/lib/supply-quarter/db";
 import type { ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 import { defaultApproved, sumQty } from "@/lib/supply-quarter/proposal-line";
 import { parseDepartments } from "@/lib/supply-quarter/matching";
@@ -27,6 +27,9 @@ export type ProposalLine = {
   estCost: number;
   note: string;
   deviationNote: string;
+  /** Mua trong quý / không mua trong quý / chưa được duyệt. */
+  purchaseStatus: PurchaseStatus;
+  skipReason: string;
   /** qty = số theo bộ phận sau duyệt (dùng để đối chiếu); requested = số bộ phận đề nghị. */
   allocations: { department: string; qty: number; requested: number }[];
 };
@@ -136,6 +139,8 @@ export async function getProposals(year: number, quarter: number): Promise<Propo
       estCost: n(line.est_cost),
       note: String(line.note ?? ""),
       deviationNote: String(line.deviation_note ?? ""),
+      purchaseStatus: toPurchaseStatus(line.purchase_status),
+      skipReason: String(line.skip_reason ?? ""),
       allocations: allocations
         .filter((item) => item.line_id === line.id)
         .map((item) => ({
@@ -177,11 +182,12 @@ export async function saveProposal(input: {
     for (const line of draft.lines) {
       const lineId = uuid();
       await exec(
-        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note, purchase_status, skip_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [lineId, proposalId, line.lineNo, line.name.slice(0, 500), itemKey(line.name), line.unit.slice(0, 60), line.qtyProposed, line.qtyStock,
           line.qtyOrder, line.departmentsText.slice(0, 500), line.approval.slice(0, 500), line.unitPrice, line.estCost, line.note || null,
-          line.deviationNote?.trim().slice(0, 2000) || null],
+          line.deviationNote?.trim().slice(0, 2000) || null,
+          line.purchaseStatus && line.purchaseStatus !== "buy" ? line.purchaseStatus : null, line.skipReason?.trim().slice(0, 500) || null],
       );
       // Gộp đề nghị + số sau duyệt theo bộ phận. Không lệch → số duyệt = số đề nghị.
       const approved = line.approved?.length ? line.approved : line.allocations;
@@ -257,7 +263,8 @@ export type InvoiceDraft = {
 export async function matchCandidates(year: number, quarter: number) {
   const proposals = await getProposals(year, quarter);
   const candidates: (MatchCandidate & { unit: string; qtyOrder: number; unitPrice: number })[] = proposals.flatMap((proposal) =>
-    proposal.lines.map((line) => ({ id: line.id, name: line.name, key: line.key, category: proposal.category, unit: line.unit, qtyOrder: line.qtyOrder, unitPrice: line.unitPrice })));
+    // Mặt hàng không mua / chưa duyệt: vẫn ghép được nhưng không còn "cần" để gợi ý chia hàng vào.
+    proposal.lines.map((line) => ({ id: line.id, name: line.name, key: line.key, category: proposal.category, unit: line.unit, qtyOrder: line.purchaseStatus === "buy" ? line.qtyOrder : 0, unitPrice: line.unitPrice })));
   const aliasRows = await sql<{ alias_key: string; item_key: string }>(`SELECT alias_key, item_key FROM supply_q_aliases`);
   return { candidates, aliases: Object.fromEntries(aliasRows.map((row) => [row.alias_key, row.item_key])) };
 }
@@ -489,12 +496,15 @@ export async function getInvoices(year: number, quarter: number): Promise<{ batc
 
 // ---------- Đối chiếu ----------
 
-export type ItemStatus = "enough" | "short" | "over" | "none";
+export type ItemStatus = "enough" | "short" | "over" | "none" | "not_buy" | "not_approved";
+export const isSkipped = (status: ItemStatus | "extra") => status === "not_buy" || status === "not_approved";
 export const statusLabels: Record<ItemStatus | "extra", string> = {
   enough: "Đủ",
   short: "Thiếu",
   over: "Vượt",
   none: "Chưa mua",
+  not_buy: "Không mua quý này",
+  not_approved: "Chưa duyệt",
   extra: "Ngoài đề xuất",
 };
 
@@ -510,7 +520,7 @@ export type Reconciliation = {
   }[];
   extras: (InvoiceLine & { invoice: Invoice })[];
   departments: { department: string; items: number; target: number; bought: number; short: number; enoughItems: number; estCost: number; spent: number }[];
-  totals: { estimated: number; spent: number; items: number; enough: number; short: number; over: number; none: number; extraSpent: number; invoiceTotal: number };
+  totals: { estimated: number; skipped: number; skippedEstimated: number; spent: number; items: number; enough: number; short: number; over: number; none: number; extraSpent: number; invoiceTotal: number };
 };
 
 function statusOf(target: number, bought: number): ItemStatus {
@@ -540,22 +550,25 @@ export async function reconcile(year: number, quarter: number): Promise<Reconcil
     const split = manual.length
       ? targets.map((target) => ({ department: target.department, qty: n(manual.find((item) => item.department === target.department)?.qty_bought) }))
       : allocate(bought, targets);
+    // Đánh dấu không mua / chưa duyệt mà cũng không có hoá đơn → không tính thiếu. Đã lỡ mua thì đối chiếu bình thường.
+    const skipped: ItemStatus | null = line.purchaseStatus !== "buy" && bought <= 0 ? line.purchaseStatus : null;
     return {
       line,
       bought,
       spent,
       avgPrice: bought > 0 ? Math.round(spent / bought) : null,
       sellers: [...new Set(matched.map((item) => item.invoice.sellerName).filter(Boolean))],
-      status: statusOf(line.qtyOrder, bought),
+      status: skipped ?? statusOf(line.qtyOrder, bought),
       departments: targets.map((target) => {
         const got = split.find((item) => item.department === target.department)?.qty ?? 0;
-        return { department: target.department, requested: target.requested, target: target.qty, bought: got, status: statusOf(target.qty, got) };
+        return { department: target.department, requested: target.requested, target: target.qty, bought: got, status: skipped ?? statusOf(target.qty, got) };
       }),
     };
   });
   const extras = invoiceLines.filter((item) => !item.proposalLineId);
   const deptMap = new Map<string, Reconciliation["departments"][number]>();
   for (const row of rows) {
+    if (isSkipped(row.status)) continue;
     for (const dept of row.departments) {
       if (dept.target <= 0 && dept.bought <= 0) continue; // bộ phận bị duyệt về 0
       const entry = deptMap.get(dept.department) ?? { department: dept.department, items: 0, target: 0, bought: 0, short: 0, enoughItems: 0, estCost: 0, spent: 0 };
@@ -574,7 +587,9 @@ export async function reconcile(year: number, quarter: number): Promise<Reconcil
     extras,
     departments: [...deptMap.values()].sort((a, b) => b.estCost - a.estCost),
     totals: {
-      estimated: proposals.reduce((sum, proposal) => sum + proposal.totalEstimated, 0),
+      estimated: rows.filter((row) => !isSkipped(row.status)).reduce((sum, row) => sum + row.line.estCost, 0),
+      skipped: rows.filter((row) => isSkipped(row.status)).length,
+      skippedEstimated: rows.filter((row) => isSkipped(row.status)).reduce((sum, row) => sum + row.line.estCost, 0),
       spent: invoiceLines.reduce((sum, item) => sum + item.totalWithVat, 0),
       items: rows.length,
       enough: rows.filter((row) => row.status === "enough").length,
@@ -672,7 +687,7 @@ export async function itemSummary(year: number, quarters: number[]): Promise<Ite
     sql<Record<string, unknown>>(
       `SELECT pl.item_key AS k, pl.item_name, pl.unit, p.category, pl.qty_order, pl.est_cost
        FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id
-       WHERE p.year = ? AND p.quarter IN (${marks})`,
+       WHERE p.year = ? AND p.quarter IN (${marks}) AND pl.purchase_status IS NULL`,
       [year, ...quarters],
     ),
   ]);
@@ -743,6 +758,8 @@ export type ProposalLineInput = {
   approval: string;
   note: string;
   deviationNote: string;
+  purchaseStatus: PurchaseStatus;
+  skipReason: string;
 };
 
 async function recomputeProposalTotal(exec: (statement: string, params?: unknown[]) => Promise<unknown>, proposalId: string) {
@@ -758,7 +775,7 @@ export async function upsertProposalLine(proposalId: string, lineId: string | nu
   const deviates = requested.length > 0 && Math.abs(sumQty(requested) - input.qtyOrder) > 0.001;
   const typed = parseDepartments(input.approvedText);
   const approved = deviates ? (typed.length ? typed : defaultApproved(requested, input.qtyOrder)) : requested;
-  if (deviates && Math.abs(sumQty(approved) - input.qtyOrder) > 0.001) {
+  if (input.purchaseStatus === "buy" && deviates && Math.abs(sumQty(approved) - input.qtyOrder) > 0.001) {
     throw new Error(`Số sau duyệt theo bộ phận đang cộng ${sumQty(approved)}, cần bằng số duyệt mua ${input.qtyOrder}.`);
   }
   const key = itemKey(input.name);
@@ -772,10 +789,11 @@ export async function upsertProposalLine(proposalId: string, lineId: string | nu
       if (!existing) throw new Error("Không tìm thấy dòng đề xuất.");
       await exec(
         `UPDATE supply_q_proposal_lines SET line_no = ?, item_name = ?, item_key = ?, unit = ?, qty_proposed = ?, qty_stock = ?, qty_order = ?,
-           departments_text = ?, approval = ?, unit_price = ?, est_cost = ?, note = ?, deviation_note = ? WHERE id = ?`,
+           departments_text = ?, approval = ?, unit_price = ?, est_cost = ?, note = ?, deviation_note = ?, purchase_status = ?, skip_reason = ? WHERE id = ?`,
         [input.lineNo, input.name.slice(0, 500), key, input.unit.slice(0, 60), input.qtyProposed, input.qtyStock, input.qtyOrder,
           input.departmentsText.slice(0, 500), input.approval.slice(0, 500), input.unitPrice, estCost, input.note || null,
-          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null, lineId],
+          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null,
+          input.purchaseStatus === "buy" ? null : input.purchaseStatus, input.purchaseStatus === "buy" ? null : input.skipReason.trim().slice(0, 500) || null, lineId],
       );
       // Hoá đơn đã ghép theo dòng này đi theo tên mới (dùng cho so sánh giá).
       await exec(`UPDATE supply_q_invoice_lines SET item_key = ? WHERE proposal_line_id = ?`, [key, lineId]);
@@ -783,11 +801,12 @@ export async function upsertProposalLine(proposalId: string, lineId: string | nu
       await exec(`DELETE FROM supply_q_dept_overrides WHERE proposal_line_id = ?`, [lineId]);
     } else {
       await exec(
-        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note, purchase_status, skip_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, proposalId, input.lineNo, input.name.slice(0, 500), key, input.unit.slice(0, 60), input.qtyProposed, input.qtyStock, input.qtyOrder,
           input.departmentsText.slice(0, 500), input.approval.slice(0, 500), input.unitPrice, estCost, input.note || null,
-          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null],
+          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null,
+          input.purchaseStatus === "buy" ? null : input.purchaseStatus, input.purchaseStatus === "buy" ? null : input.skipReason.trim().slice(0, 500) || null],
       );
     }
     const departments = new Map<string, { qty: number; requested: number }>();
@@ -890,4 +909,10 @@ export async function updateInvoiceHeader(invoiceId: string, input: InvoiceHeade
     [input.sellerName.slice(0, 255) || null, input.sellerTaxCode.slice(0, 20) || null, input.invoiceSerial.slice(0, 20) || null,
       input.invoiceNo.slice(0, 20) || null, input.invoiceDate, input.totalAmount, invoiceId],
   );
+}
+
+/** Đổi nhanh tình trạng mua của một dòng đề xuất. */
+export async function setPurchaseStatus(lineId: string, status: PurchaseStatus, reason: string) {
+  await sql(`UPDATE supply_q_proposal_lines SET purchase_status = ?, skip_reason = ? WHERE id = ?`,
+    [status === "buy" ? null : status, status === "buy" ? null : reason.trim().slice(0, 500) || null, lineId]);
 }
