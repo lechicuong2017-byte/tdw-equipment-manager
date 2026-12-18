@@ -62,6 +62,9 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
+          // Bắt trình duyệt luôn dùng HTTPS (1 năm). Trình duyệt bỏ qua header này khi truy cập qua HTTP,
+          // nên không ảnh hưởng chạy thử ở máy. includeSubDomains chỉ áp cho *.quanly.tdw.com.vn.
+          { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
           {
             key: "Permissions-Policy",
             value: "camera=(self), microphone=(), geolocation=()",
