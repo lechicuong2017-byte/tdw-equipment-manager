@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { AppIcon } from "@/components/app-icon";
-import { NotificationBell } from "@/components/notification-bell";
 import { hasModule, requireAccess } from "@/lib/auth";
-import { loadNotifications, notificationModuleLabels } from "@/lib/notifications";
+import { loadNotifications } from "@/lib/notifications";
 import "@/app/it-costs.css";
 
 export const metadata = { title: "Chọn phân hệ" };
@@ -57,9 +56,6 @@ export default async function ModulesPage() {
 
   return (
     <section className="module-picker-page">
-      <div className="module-picker-toolbar">
-        <NotificationBell items={notifications} moduleLabels={notificationModuleLabels} />
-      </div>
       <div className="module-picker-heading">
         <p className="eyebrow">TDW MANAGEMENT</p>
         <h1>Chọn phân hệ làm việc</h1>

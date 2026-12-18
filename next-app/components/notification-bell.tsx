@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { markAllNotificationsRead, markNotificationRead } from "@/app/(protected)/modules/actions";
 
-type Item = {
+export type NotificationItem = {
   key: string;
   module: string;
   severity: "overdue" | "soon";
@@ -17,7 +17,7 @@ type Item = {
 
 const dateFormat = new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 
-export function NotificationBell({ items, moduleLabels }: { items: Item[]; moduleLabels: Record<string, string> }) {
+export function NotificationBell({ items, moduleLabels }: { items: NotificationItem[]; moduleLabels: Record<string, string> }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [onlyUnread, setOnlyUnread] = useState(false);
@@ -26,7 +26,7 @@ export function NotificationBell({ items, moduleLabels }: { items: Item[]; modul
   const [pending, startTransition] = useTransition();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const isRead = (item: Item) => item.read || readLocal.has(item.key);
+  const isRead = (item: NotificationItem) => item.read || readLocal.has(item.key);
   const unread = items.filter((item) => !isRead(item)).length;
   const modules = useMemo(() => [...new Set(items.map((item) => item.module))], [items]);
   const visible = items.filter((item) => (!onlyUnread || !isRead(item)) && (!moduleFilter || item.module === moduleFilter));
@@ -45,7 +45,7 @@ export function NotificationBell({ items, moduleLabels }: { items: Item[]; modul
     };
   }, [open]);
 
-  const openItem = (item: Item) => {
+  const openItem = (item: NotificationItem) => {
     if (!isRead(item)) {
       setReadLocal((prev) => new Set(prev).add(item.key));
       startTransition(() => { void markNotificationRead([item.key]); });

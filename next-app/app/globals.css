@@ -5991,3 +5991,15 @@ a.bk-file:hover { border-color: var(--brand); transform: translateY(-1px); }
 .notif-unread { background: var(--brand); border-radius: 50%; height: 8px; width: 8px; }
 .notif-empty { color: var(--ink-soft); font-size: 0.84rem; padding: 2rem 1rem; text-align: center; }
 @media (max-width: 700px) { .module-picker-toolbar { margin-bottom: 0.5rem; } }
+
+/* ── Global top bar: bell + account (all modules) ── */
+.app-topbar { align-items: center; display: flex; gap: 0.6rem; justify-content: flex-end; margin: -0.4rem 0 0.9rem; position: relative; z-index: 40; }
+.module-picker-main > .app-topbar { margin: 0 auto 0; max-width: 1280px; width: 100%; }
+.app-topbar .notif-bell { border-radius: 14px; height: 44px; width: 44px; }
+.app-topbar-user { align-items: center; background: rgba(255,255,255,0.85); border: 1px solid rgba(255,255,255,0.9); border-radius: 14px; box-shadow: 0 10px 30px rgba(15,37,55,0.1); color: var(--ink); display: inline-flex; gap: 0.6rem; height: 44px; padding: 0 0.85rem 0 0.35rem; text-decoration: none; transition: box-shadow 140ms ease, transform 140ms ease; max-width: 260px; }
+.app-topbar-user:hover, .app-topbar-user[aria-current="page"] { box-shadow: 0 14px 34px rgba(15,37,55,0.16); transform: translateY(-1px); }
+.app-topbar-avatar { align-items: center; background: linear-gradient(135deg, var(--brand), #3977cf); border-radius: 10px; color: #fff; display: inline-flex; flex: none; font-size: 0.74rem; font-weight: 850; height: 34px; justify-content: center; width: 34px; }
+.app-topbar-name { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.app-topbar-name strong { font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-topbar-name small { color: var(--ink-soft); font-size: 0.7rem; }
+@media (max-width: 700px) { .app-topbar-name { display: none; } .app-topbar-user { padding: 0 0.35rem; } }

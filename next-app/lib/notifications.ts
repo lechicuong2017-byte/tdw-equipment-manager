@@ -5,6 +5,7 @@ import "server-only";
 // Khoá thông báo gồm cả ngày hạn và mức độ: khi "sắp đến hạn" chuyển thành "quá hạn" hoặc
 // được gia hạn sang ngày mới, thông báo hiện lại như mới.
 
+import { cache } from "react";
 import { hasModule } from "@/lib/auth";
 import { getPool, query } from "@/lib/db/pool";
 import { vietnamToday } from "@/lib/format";
@@ -311,7 +312,7 @@ export async function markNotificationsRead(userId: string, keys: string[]) {
 }
 
 /** Danh sách thông báo của người dùng (chỉ các phân hệ được cấp quyền), mới/khẩn nhất trước. */
-export async function loadNotifications(db: Db, access: AccessProfile): Promise<AppNotification[]> {
+export const loadNotifications = cache(async function loadNotifications(db: Db, access: AccessProfile): Promise<AppNotification[]> {
   const today = vietnamToday();
   const jobs: Promise<AppNotification[]>[] = [];
   const safe = (job: Promise<AppNotification[]>) => job.catch((error) => {
@@ -327,4 +328,4 @@ export async function loadNotifications(db: Db, access: AccessProfile): Promise<
   return all
     .map((item) => ({ ...item, read: read.has(item.key) }))
     .sort((a, b) => (a.severity === b.severity ? a.date.localeCompare(b.date) : a.severity === "overdue" ? -1 : 1));
-}
+});
