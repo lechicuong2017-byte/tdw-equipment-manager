@@ -1,0 +1,569 @@
+import "server-only";
+// Nghiệp vụ "VPP & DCVS theo quý": lưu đề xuất, lưu hoá đơn, đối chiếu đủ/thiếu theo bộ phận.
+
+import JSZip from "jszip";
+import { allocate, bestMatch, itemKey, type MatchCandidate } from "@/lib/supply-quarter/matching";
+import { n, readArchive, saveArchive, sql, transaction, uuid, type SupplyCategory } from "@/lib/supply-quarter/db";
+import type { ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
+
+export type Period = { year: number; quarter: number };
+
+export type ProposalLine = {
+  id: string;
+  proposalId: string;
+  category: SupplyCategory;
+  lineNo: number;
+  name: string;
+  key: string;
+  unit: string;
+  qtyProposed: number;
+  qtyStock: number;
+  qtyOrder: number;
+  departmentsText: string;
+  approval: string;
+  unitPrice: number;
+  estCost: number;
+  note: string;
+  allocations: { department: string; qty: number }[];
+};
+
+export type Proposal = {
+  id: string;
+  year: number;
+  quarter: number;
+  category: SupplyCategory;
+  docNo: string;
+  proposedOn: string | null;
+  requester: string;
+  checker: string;
+  approver: string;
+  sourceFile: string;
+  totalEstimated: number;
+  createdAt: string;
+  lines: ProposalLine[];
+};
+
+export type InvoiceLine = {
+  id: string;
+  invoiceId: string;
+  lineNo: number;
+  name: string;
+  key: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+  vatRate: number | null;
+  totalWithVat: number;
+  unitPriceWithVat: number;
+  proposalLineId: string | null;
+  promotional: boolean;
+};
+
+export type Invoice = {
+  id: string;
+  batchId: string;
+  fileName: string;
+  sellerName: string;
+  sellerTaxCode: string;
+  invoiceSerial: string;
+  invoiceNo: string;
+  invoiceDate: string | null;
+  totalAmount: number;
+  lines: InvoiceLine[];
+};
+
+export type Batch = { id: string; year: number; quarter: number; fileCount: number; archiveBytes: number; createdAt: string; createdByName: string; hasArchive: boolean };
+
+// ---------- Đề xuất ----------
+
+export async function listPeriods(): Promise<Period[]> {
+  const rows = await sql<{ year: number; quarter: number }>(
+    `SELECT year, quarter FROM supply_q_proposals UNION SELECT year, quarter FROM supply_q_invoice_batches ORDER BY year DESC, quarter DESC`,
+  );
+  return rows.map((row) => ({ year: n(row.year), quarter: n(row.quarter) }));
+}
+
+export async function getProposals(year: number, quarter: number): Promise<Proposal[]> {
+  const proposals = await sql<Record<string, unknown>>(
+    `SELECT * FROM supply_q_proposals WHERE year = ? AND quarter = ? ORDER BY category`,
+    [year, quarter],
+  );
+  if (!proposals.length) return [];
+  const ids = proposals.map((row) => String(row.id));
+  const lines = await sql<Record<string, unknown>>(
+    `SELECT * FROM supply_q_proposal_lines WHERE proposal_id IN (${ids.map(() => "?").join(",")}) ORDER BY line_no`,
+    ids,
+  );
+  const lineIds = lines.map((row) => String(row.id));
+  const allocations = lineIds.length
+    ? await sql<Record<string, unknown>>(
+      `SELECT * FROM supply_q_proposal_allocations WHERE line_id IN (${lineIds.map(() => "?").join(",")})`,
+      lineIds,
+    )
+    : [];
+  return proposals.map((row) => ({
+    id: String(row.id),
+    year: n(row.year),
+    quarter: n(row.quarter),
+    category: String(row.category) as SupplyCategory,
+    docNo: String(row.doc_no ?? ""),
+    proposedOn: row.proposed_on ? String(row.proposed_on).slice(0, 10) : null,
+    requester: String(row.requester ?? ""),
+    checker: String(row.checker ?? ""),
+    approver: String(row.approver ?? ""),
+    sourceFile: String(row.source_file ?? ""),
+    totalEstimated: n(row.total_estimated),
+    createdAt: String(row.created_at ?? ""),
+    lines: lines.filter((line) => line.proposal_id === row.id).map((line) => ({
+      id: String(line.id),
+      proposalId: String(line.proposal_id),
+      category: String(row.category) as SupplyCategory,
+      lineNo: n(line.line_no),
+      name: String(line.item_name),
+      key: String(line.item_key),
+      unit: String(line.unit ?? ""),
+      qtyProposed: n(line.qty_proposed),
+      qtyStock: n(line.qty_stock),
+      qtyOrder: n(line.qty_order),
+      departmentsText: String(line.departments_text ?? ""),
+      approval: String(line.approval ?? ""),
+      unitPrice: n(line.unit_price),
+      estCost: n(line.est_cost),
+      note: String(line.note ?? ""),
+      allocations: allocations
+        .filter((item) => item.line_id === line.id)
+        .map((item) => ({ department: String(item.department), qty: n(item.qty) })),
+    })),
+  }));
+}
+
+export async function saveProposal(input: {
+  year: number;
+  quarter: number;
+  category: SupplyCategory;
+  draft: ProposalDraft;
+  sourceFile: string;
+  userId: string;
+}) {
+  const { year, quarter, category, draft } = input;
+  return transaction(async (exec) => {
+    const existing = (await exec(`SELECT id FROM supply_q_proposals WHERE year = ? AND quarter = ? AND category = ?`, [year, quarter, category])) as { id: string }[];
+    if (existing.length) {
+      // Giữ liên kết hoá đơn ↔ mặt hàng khi nhập lại đề xuất: gỡ tạm, gắn lại theo item_key.
+      await exec(
+        `UPDATE supply_q_invoice_lines il JOIN supply_q_proposal_lines pl ON pl.id = il.proposal_line_id
+         SET il.proposal_line_id = NULL WHERE pl.proposal_id = ?`,
+        [existing[0].id],
+      );
+      await exec(`DELETE FROM supply_q_proposals WHERE id = ?`, [existing[0].id]);
+    }
+    const proposalId = uuid();
+    await exec(
+      `INSERT INTO supply_q_proposals (id, year, quarter, category, doc_no, proposed_on, requester, checker, approver, source_file, total_estimated, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [proposalId, year, quarter, category, draft.docNo || null, draft.proposedOn, draft.requester || null, draft.checker || null,
+        draft.approver || null, input.sourceFile.slice(0, 250), draft.totalEstimated, input.userId],
+    );
+    for (const line of draft.lines) {
+      const lineId = uuid();
+      await exec(
+        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [lineId, proposalId, line.lineNo, line.name.slice(0, 500), itemKey(line.name), line.unit.slice(0, 60), line.qtyProposed, line.qtyStock,
+          line.qtyOrder, line.departmentsText.slice(0, 500), line.approval.slice(0, 500), line.unitPrice, line.estCost, line.note || null],
+      );
+      for (const allocation of line.allocations) {
+        await exec(
+          `INSERT INTO supply_q_proposal_allocations (line_id, department, qty) VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)`,
+          [lineId, allocation.department.slice(0, 40), allocation.qty],
+        );
+      }
+    }
+    await exec(
+      `UPDATE supply_q_invoice_lines il
+       JOIN supply_q_proposal_lines pl ON pl.item_key = il.item_key AND pl.proposal_id = ?
+       SET il.proposal_line_id = pl.id
+       WHERE il.year = ? AND il.quarter = ? AND il.proposal_line_id IS NULL`,
+      [proposalId, year, quarter],
+    );
+    return { proposalId, replaced: existing.length > 0 };
+  });
+}
+
+export async function deleteProposal(id: string) {
+  await transaction(async (exec) => {
+    await exec(
+      `UPDATE supply_q_invoice_lines il JOIN supply_q_proposal_lines pl ON pl.id = il.proposal_line_id
+       SET il.proposal_line_id = NULL WHERE pl.proposal_id = ?`,
+      [id],
+    );
+    await exec(`DELETE FROM supply_q_proposals WHERE id = ?`, [id]);
+  });
+}
+
+// ---------- Hoá đơn ----------
+
+export type InvoiceDraft = {
+  fileName: string;
+  sellerName: string;
+  sellerTaxCode: string;
+  invoiceSerial: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  totalBeforeVat: number | null;
+  vatAmount: number | null;
+  totalAmount: number | null;
+  lines: {
+    lineNo: number;
+    name: string;
+    unit: string;
+    quantity: number;
+    unitPrice: number;
+    amount: number;
+    vatRate: number | null;
+    totalWithVat: number;
+    unitPriceWithVat: number;
+    promotional: boolean;
+    proposalLineId: string | null;
+  }[];
+};
+
+export async function matchCandidates(year: number, quarter: number) {
+  const proposals = await getProposals(year, quarter);
+  const candidates: (MatchCandidate & { unit: string; qtyOrder: number; unitPrice: number })[] = proposals.flatMap((proposal) =>
+    proposal.lines.map((line) => ({ id: line.id, name: line.name, key: line.key, category: proposal.category, unit: line.unit, qtyOrder: line.qtyOrder, unitPrice: line.unitPrice })));
+  const aliasRows = await sql<{ alias_key: string; item_key: string }>(`SELECT alias_key, item_key FROM supply_q_aliases`);
+  return { candidates, aliases: Object.fromEntries(aliasRows.map((row) => [row.alias_key, row.item_key])) };
+}
+
+export async function findExistingInvoices(keys: { sellerTaxCode: string; invoiceSerial: string; invoiceNo: string }[]) {
+  const valid = keys.filter((key) => key.invoiceNo);
+  if (!valid.length) return [];
+  const rows = await sql<Record<string, unknown>>(
+    `SELECT i.seller_tax_code, i.invoice_serial, i.invoice_no, i.year, i.quarter FROM supply_q_invoices i
+     WHERE ${valid.map(() => "(COALESCE(i.seller_tax_code,'') = ? AND COALESCE(i.invoice_serial,'') = ? AND i.invoice_no = ?)").join(" OR ")}`,
+    valid.flatMap((key) => [key.sellerTaxCode || "", key.invoiceSerial || "", key.invoiceNo]),
+  );
+  return rows.map((row) => ({
+    key: `${row.seller_tax_code ?? ""}|${row.invoice_serial ?? ""}|${row.invoice_no}`,
+    period: `Q${row.quarter}/${row.year}`,
+  }));
+}
+
+export async function saveInvoiceBatch(input: {
+  year: number;
+  quarter: number;
+  invoices: InvoiceDraft[];
+  files: { name: string; bytes: Buffer }[];
+  userId: string;
+  userName: string;
+}) {
+  const batchId = uuid();
+  const zip = new JSZip();
+  const used = new Set<string>();
+  for (const file of input.files) {
+    let name = file.name.replace(/[\\/:*?"<>|]+/g, "_").slice(-150) || "hoa-don.pdf";
+    while (used.has(name)) name = `1-${name}`;
+    used.add(name);
+    zip.file(name, file.bytes);
+  }
+  const archive = input.files.length ? await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } }) : null;
+  const archiveFile = archive ? await saveArchive(input.year, input.quarter, batchId, archive) : null;
+  const proposals = await getProposals(input.year, input.quarter);
+  const lineById = new Map(proposals.flatMap((proposal) => proposal.lines.map((line) => [line.id, line] as const)));
+
+  await transaction(async (exec) => {
+    await exec(
+      `INSERT INTO supply_q_invoice_batches (id, year, quarter, archive_file, archive_bytes, file_count, created_by, created_by_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [batchId, input.year, input.quarter, archiveFile, archive?.length ?? 0, input.files.length, input.userId, input.userName.slice(0, 160)],
+    );
+    for (const invoice of input.invoices) {
+      const invoiceId = uuid();
+      await exec(
+        `INSERT INTO supply_q_invoices (id, batch_id, year, quarter, file_name, seller_name, seller_tax_code, invoice_serial, invoice_no, invoice_date, total_before_vat, vat_amount, total_amount)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [invoiceId, batchId, input.year, input.quarter, invoice.fileName.slice(0, 250), invoice.sellerName.slice(0, 250) || null,
+          invoice.sellerTaxCode.slice(0, 20) || null, invoice.invoiceSerial.slice(0, 20) || null, invoice.invoiceNo.slice(0, 20) || null,
+          /^\d{4}-\d{2}-\d{2}$/.test(invoice.invoiceDate) ? invoice.invoiceDate : null, invoice.totalBeforeVat, invoice.vatAmount, invoice.totalAmount],
+      );
+      for (const line of invoice.lines) {
+        const matched = line.proposalLineId ? lineById.get(line.proposalLineId) : undefined;
+        const key = matched?.key ?? itemKey(line.name);
+        await exec(
+          `INSERT INTO supply_q_invoice_lines (id, invoice_id, year, quarter, line_no, item_name, item_key, unit, quantity, unit_price, amount, vat_rate, total_with_vat, unit_price_with_vat, proposal_line_id, promotional)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [uuid(), invoiceId, input.year, input.quarter, line.lineNo, line.name.slice(0, 500), key, line.unit.slice(0, 60), line.quantity,
+            line.unitPrice, line.amount, line.vatRate, line.totalWithVat, line.unitPriceWithVat, matched ? matched.id : null, line.promotional ? 1 : 0],
+        );
+        if (matched && itemKey(line.name) !== matched.key) {
+          await exec(
+            `INSERT INTO supply_q_aliases (alias_key, item_key, item_name) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE item_key = VALUES(item_key), item_name = VALUES(item_name)`,
+            [itemKey(line.name), matched.key, matched.name.slice(0, 500)],
+          );
+        }
+      }
+    }
+  });
+  return { batchId };
+}
+
+export async function setInvoiceLineMatch(lineId: string, proposalLineId: string | null) {
+  const [line] = await sql<Record<string, unknown>>(`SELECT * FROM supply_q_invoice_lines WHERE id = ?`, [lineId]);
+  if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
+  if (!proposalLineId) {
+    await sql(`UPDATE supply_q_invoice_lines SET proposal_line_id = NULL, item_key = ? WHERE id = ?`, [itemKey(String(line.item_name)), lineId]);
+    await sql(`DELETE FROM supply_q_aliases WHERE alias_key = ?`, [itemKey(String(line.item_name))]);
+    return;
+  }
+  const [target] = await sql<Record<string, unknown>>(
+    `SELECT pl.id, pl.item_key, pl.item_name, p.year, p.quarter FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.id = ?`,
+    [proposalLineId],
+  );
+  if (!target) throw new Error("Không tìm thấy mặt hàng đề xuất.");
+  if (n(target.year) !== n(line.year) || n(target.quarter) !== n(line.quarter)) throw new Error("Mặt hàng đề xuất thuộc quý khác.");
+  await sql(`UPDATE supply_q_invoice_lines SET proposal_line_id = ?, item_key = ? WHERE id = ?`, [target.id, target.item_key, lineId]);
+  if (itemKey(String(line.item_name)) !== target.item_key) {
+    await sql(
+      `INSERT INTO supply_q_aliases (alias_key, item_key, item_name) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE item_key = VALUES(item_key), item_name = VALUES(item_name)`,
+      [itemKey(String(line.item_name)), target.item_key, target.item_name],
+    );
+  }
+}
+
+/** Tách một dòng hoá đơn thành hai (vd. 21 khăn = 11 khăn lau bàn + 10 khăn lau tủ điện) để ghép riêng. */
+export async function splitInvoiceLine(lineId: string, quantity: number) {
+  await transaction(async (exec) => {
+    const [line] = (await exec(`SELECT * FROM supply_q_invoice_lines WHERE id = ? FOR UPDATE`, [lineId])) as Record<string, unknown>[];
+    if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
+    const total = n(line.quantity);
+    if (!(quantity > 0 && quantity < total)) throw new Error(`Số lượng tách phải lớn hơn 0 và nhỏ hơn ${total}.`);
+    const ratio = quantity / total;
+    const part = (value: unknown) => Math.round(n(value) * ratio);
+    await exec(
+      `INSERT INTO supply_q_invoice_lines (id, invoice_id, year, quarter, line_no, item_name, item_key, unit, quantity, unit_price, amount, vat_rate, total_with_vat, unit_price_with_vat, proposal_line_id, promotional)
+       SELECT ?, invoice_id, year, quarter, line_no, item_name, ?, unit, ?, unit_price, ?, vat_rate, ?, unit_price_with_vat, NULL, promotional FROM supply_q_invoice_lines WHERE id = ?`,
+      [uuid(), itemKey(String(line.item_name)), quantity, part(line.amount), part(line.total_with_vat), lineId],
+    );
+    await exec(
+      `UPDATE supply_q_invoice_lines SET quantity = quantity - ?, amount = amount - ?, total_with_vat = total_with_vat - ? WHERE id = ?`,
+      [quantity, part(line.amount), part(line.total_with_vat), lineId],
+    );
+  });
+}
+
+export async function deleteBatch(batchId: string) {
+  await sql(`DELETE FROM supply_q_invoice_batches WHERE id = ?`, [batchId]);
+}
+
+export async function deleteInvoice(invoiceId: string) {
+  await sql(`DELETE FROM supply_q_invoices WHERE id = ?`, [invoiceId]);
+}
+
+export async function getBatchArchive(batchId: string) {
+  const [batch] = await sql<Record<string, unknown>>(`SELECT * FROM supply_q_invoice_batches WHERE id = ?`, [batchId]);
+  if (!batch?.archive_file) return null;
+  return { bytes: await readArchive(String(batch.archive_file)), name: `hoa-don-Q${batch.quarter}-${batch.year}-${String(batch.id).slice(0, 8)}.zip` };
+}
+
+export async function getInvoices(year: number, quarter: number): Promise<{ batches: Batch[]; invoices: Invoice[] }> {
+  const batches = await sql<Record<string, unknown>>(
+    `SELECT * FROM supply_q_invoice_batches WHERE year = ? AND quarter = ? ORDER BY created_at DESC`,
+    [year, quarter],
+  );
+  const invoices = await sql<Record<string, unknown>>(
+    `SELECT * FROM supply_q_invoices WHERE year = ? AND quarter = ? ORDER BY invoice_date, seller_name, invoice_no`,
+    [year, quarter],
+  );
+  const lines = await sql<Record<string, unknown>>(
+    `SELECT * FROM supply_q_invoice_lines WHERE year = ? AND quarter = ? ORDER BY line_no`,
+    [year, quarter],
+  );
+  return {
+    batches: batches.map((row) => ({
+      id: String(row.id),
+      year: n(row.year),
+      quarter: n(row.quarter),
+      fileCount: n(row.file_count),
+      archiveBytes: n(row.archive_bytes),
+      createdAt: String(row.created_at ?? ""),
+      createdByName: String(row.created_by_name ?? ""),
+      hasArchive: Boolean(row.archive_file),
+    })),
+    invoices: invoices.map((row) => ({
+      id: String(row.id),
+      batchId: String(row.batch_id),
+      fileName: String(row.file_name ?? ""),
+      sellerName: String(row.seller_name ?? ""),
+      sellerTaxCode: String(row.seller_tax_code ?? ""),
+      invoiceSerial: String(row.invoice_serial ?? ""),
+      invoiceNo: String(row.invoice_no ?? ""),
+      invoiceDate: row.invoice_date ? String(row.invoice_date).slice(0, 10) : null,
+      totalAmount: n(row.total_amount),
+      lines: lines.filter((line) => line.invoice_id === row.id).map((line) => ({
+        id: String(line.id),
+        invoiceId: String(line.invoice_id),
+        lineNo: n(line.line_no),
+        name: String(line.item_name),
+        key: String(line.item_key),
+        unit: String(line.unit ?? ""),
+        quantity: n(line.quantity),
+        unitPrice: n(line.unit_price),
+        amount: n(line.amount),
+        vatRate: line.vat_rate === null ? null : n(line.vat_rate),
+        totalWithVat: n(line.total_with_vat),
+        unitPriceWithVat: n(line.unit_price_with_vat),
+        proposalLineId: line.proposal_line_id ? String(line.proposal_line_id) : null,
+        promotional: Boolean(n(line.promotional)),
+      })),
+    })),
+  };
+}
+
+// ---------- Đối chiếu ----------
+
+export type ItemStatus = "enough" | "short" | "over" | "none";
+export const statusLabels: Record<ItemStatus | "extra", string> = {
+  enough: "Đủ",
+  short: "Thiếu",
+  over: "Vượt",
+  none: "Chưa mua",
+  extra: "Ngoài đề xuất",
+};
+
+export type Reconciliation = {
+  rows: {
+    line: ProposalLine;
+    bought: number;
+    spent: number;
+    avgPrice: number | null;
+    sellers: string[];
+    status: ItemStatus;
+    departments: { department: string; target: number; bought: number; status: ItemStatus }[];
+  }[];
+  extras: (InvoiceLine & { invoice: Invoice })[];
+  departments: { department: string; items: number; target: number; bought: number; short: number; enoughItems: number; estCost: number; spent: number }[];
+  totals: { estimated: number; spent: number; items: number; enough: number; short: number; over: number; none: number; extraSpent: number; invoiceTotal: number };
+};
+
+function statusOf(target: number, bought: number): ItemStatus {
+  if (bought <= 0) return target > 0 ? "none" : "enough";
+  if (bought + 1e-9 < target) return "short";
+  if (bought > target + 1e-9) return "over";
+  return "enough";
+}
+
+export async function reconcile(year: number, quarter: number): Promise<Reconciliation> {
+  const [proposals, { invoices }] = await Promise.all([getProposals(year, quarter), getInvoices(year, quarter)]);
+  const overrides = await sql<Record<string, unknown>>(
+    `SELECT o.* FROM supply_q_dept_overrides o JOIN supply_q_proposal_lines pl ON pl.id = o.proposal_line_id
+     JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE p.year = ? AND p.quarter = ?`,
+    [year, quarter],
+  );
+  const invoiceLines = invoices.flatMap((invoice) => invoice.lines.filter((line) => !line.promotional).map((line) => ({ ...line, invoice })));
+  const rows = proposals.flatMap((proposal) => proposal.lines).map((line) => {
+    const matched = invoiceLines.filter((item) => item.proposalLineId === line.id);
+    const bought = matched.reduce((sum, item) => sum + item.quantity, 0);
+    const spent = matched.reduce((sum, item) => sum + item.totalWithVat, 0);
+    const targets = line.allocations.length ? line.allocations : [{ department: "Chung", qty: line.qtyOrder }];
+    const manual = overrides.filter((item) => item.proposal_line_id === line.id);
+    const split = manual.length
+      ? targets.map((target) => ({ department: target.department, qty: n(manual.find((item) => item.department === target.department)?.qty_bought) }))
+      : allocate(bought, targets);
+    return {
+      line,
+      bought,
+      spent,
+      avgPrice: bought > 0 ? Math.round(spent / bought) : null,
+      sellers: [...new Set(matched.map((item) => item.invoice.sellerName).filter(Boolean))],
+      status: statusOf(line.qtyOrder, bought),
+      departments: targets.map((target) => {
+        const got = split.find((item) => item.department === target.department)?.qty ?? 0;
+        return { department: target.department, target: target.qty, bought: got, status: statusOf(target.qty, got) };
+      }),
+    };
+  });
+  const extras = invoiceLines.filter((item) => !item.proposalLineId);
+  const deptMap = new Map<string, Reconciliation["departments"][number]>();
+  for (const row of rows) {
+    for (const dept of row.departments) {
+      const entry = deptMap.get(dept.department) ?? { department: dept.department, items: 0, target: 0, bought: 0, short: 0, enoughItems: 0, estCost: 0, spent: 0 };
+      entry.items += 1;
+      entry.target += dept.target;
+      entry.bought += Math.min(dept.bought, dept.target);
+      if (dept.status === "short" || dept.status === "none") entry.short += 1;
+      else entry.enoughItems += 1;
+      entry.estCost += row.line.unitPrice * dept.target;
+      entry.spent += row.avgPrice !== null ? row.avgPrice * dept.bought : 0;
+      deptMap.set(dept.department, entry);
+    }
+  }
+  return {
+    rows,
+    extras,
+    departments: [...deptMap.values()].sort((a, b) => b.estCost - a.estCost),
+    totals: {
+      estimated: proposals.reduce((sum, proposal) => sum + proposal.totalEstimated, 0),
+      spent: invoiceLines.reduce((sum, item) => sum + item.totalWithVat, 0),
+      items: rows.length,
+      enough: rows.filter((row) => row.status === "enough").length,
+      short: rows.filter((row) => row.status === "short").length,
+      over: rows.filter((row) => row.status === "over").length,
+      none: rows.filter((row) => row.status === "none").length,
+      extraSpent: extras.reduce((sum, item) => sum + item.totalWithVat, 0),
+      invoiceTotal: invoices.reduce((sum, invoice) => sum + invoice.totalAmount, 0),
+    },
+  };
+}
+
+export async function setDepartmentSplit(proposalLineId: string, split: { department: string; qty: number }[] | null) {
+  await sql(`DELETE FROM supply_q_dept_overrides WHERE proposal_line_id = ?`, [proposalLineId]);
+  if (!split) return;
+  for (const item of split) {
+    await sql(`INSERT INTO supply_q_dept_overrides (proposal_line_id, department, qty_bought) VALUES (?, ?, ?)`, [proposalLineId, item.department.slice(0, 40), Math.max(0, item.qty)]);
+  }
+}
+
+// ---------- So sánh giá ----------
+
+export type PricePoint = { key: string; name: string; date: string; year: number; quarter: number; price: number; quantity: number; seller: string; category: string | null };
+
+export async function pricePoints(): Promise<PricePoint[]> {
+  const rows = await sql<Record<string, unknown>>(
+    `SELECT il.item_key, il.item_name, il.unit_price_with_vat, il.quantity, il.year, il.quarter, i.invoice_date, i.seller_name,
+            (SELECT p.category FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.id = il.proposal_line_id) AS category,
+            (SELECT pl2.item_name FROM supply_q_proposal_lines pl2 JOIN supply_q_proposals p2 ON p2.id = pl2.proposal_id
+              WHERE pl2.item_key = il.item_key ORDER BY p2.year DESC, p2.quarter DESC LIMIT 1) AS display_name,
+            (SELECT a.item_name FROM supply_q_aliases a WHERE a.item_key = il.item_key LIMIT 1) AS alias_name
+     FROM supply_q_invoice_lines il JOIN supply_q_invoices i ON i.id = il.invoice_id
+     WHERE il.promotional = 0 AND il.unit_price_with_vat > 0
+     ORDER BY i.invoice_date`,
+  );
+  return rows.map((row) => ({
+    key: String(row.item_key),
+    name: String(row.display_name || row.alias_name || row.item_name),
+    date: row.invoice_date ? String(row.invoice_date).slice(0, 10) : `${row.year}-${String((n(row.quarter) - 1) * 3 + 1).padStart(2, "0")}-01`,
+    year: n(row.year),
+    quarter: n(row.quarter),
+    price: n(row.unit_price_with_vat),
+    quantity: n(row.quantity),
+    seller: String(row.seller_name ?? ""),
+    category: row.category ? String(row.category) : null,
+  }));
+}
+
+export async function estimatedPrices(): Promise<{ key: string; year: number; quarter: number; price: number }[]> {
+  const rows = await sql<Record<string, unknown>>(
+    `SELECT pl.item_key, p.year, p.quarter, pl.unit_price FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.unit_price > 0`,
+  );
+  return rows.map((row) => ({ key: String(row.item_key), year: n(row.year), quarter: n(row.quarter), price: n(row.unit_price) }));
+}
+
+export function suggestMatches(names: string[], candidates: MatchCandidate[], aliases: Record<string, string>) {
+  const aliasMap = new Map(Object.entries(aliases));
+  return names.map((name) => bestMatch(name, candidates, aliasMap));
+}
