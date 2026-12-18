@@ -5,6 +5,8 @@ import JSZip from "jszip";
 import { allocate, bestMatch, itemKey, type MatchCandidate } from "@/lib/supply-quarter/matching";
 import { n, readArchive, saveArchive, sql, transaction, uuid, type SupplyCategory } from "@/lib/supply-quarter/db";
 import type { ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
+import { defaultApproved, sumQty } from "@/lib/supply-quarter/proposal-line";
+import { parseDepartments } from "@/lib/supply-quarter/matching";
 
 export type Period = { year: number; quarter: number };
 
@@ -723,4 +725,169 @@ export async function itemSummary(year: number, quarters: number[]): Promise<Ite
       avgPrice: priced > 0 ? Math.round(weighted / priced) : null,
     }))
     .sort((a, b) => b.spent - a.spent || b.estimated - a.estimated || a.name.localeCompare(b.name, "vi"));
+}
+
+
+// ---------- Sửa từng dòng sau khi đã lưu ----------
+
+export type ProposalLineInput = {
+  lineNo: number;
+  name: string;
+  unit: string;
+  qtyProposed: number;
+  qtyStock: number;
+  qtyOrder: number;
+  departmentsText: string;
+  approvedText: string;
+  unitPrice: number;
+  approval: string;
+  note: string;
+  deviationNote: string;
+};
+
+async function recomputeProposalTotal(exec: (statement: string, params?: unknown[]) => Promise<unknown>, proposalId: string) {
+  await exec(
+    `UPDATE supply_q_proposals SET total_estimated = (SELECT COALESCE(SUM(est_cost), 0) FROM supply_q_proposal_lines WHERE proposal_id = ?) WHERE id = ?`,
+    [proposalId, proposalId],
+  );
+}
+
+/** Thêm (lineId = null) hoặc sửa một dòng đề xuất đã lưu. Liên kết hoá đơn giữ nguyên theo id dòng. */
+export async function upsertProposalLine(proposalId: string, lineId: string | null, input: ProposalLineInput) {
+  const requested = parseDepartments(input.departmentsText);
+  const deviates = requested.length > 0 && Math.abs(sumQty(requested) - input.qtyOrder) > 0.001;
+  const typed = parseDepartments(input.approvedText);
+  const approved = deviates ? (typed.length ? typed : defaultApproved(requested, input.qtyOrder)) : requested;
+  if (deviates && Math.abs(sumQty(approved) - input.qtyOrder) > 0.001) {
+    throw new Error(`Số sau duyệt theo bộ phận đang cộng ${sumQty(approved)}, cần bằng số duyệt mua ${input.qtyOrder}.`);
+  }
+  const key = itemKey(input.name);
+  const estCost = Math.round(input.unitPrice * input.qtyOrder);
+  return transaction(async (exec) => {
+    const [proposal] = (await exec(`SELECT id FROM supply_q_proposals WHERE id = ?`, [proposalId])) as { id: string }[];
+    if (!proposal) throw new Error("Không tìm thấy phiếu đề xuất.");
+    const id = lineId ?? uuid();
+    if (lineId) {
+      const [existing] = (await exec(`SELECT id FROM supply_q_proposal_lines WHERE id = ? AND proposal_id = ?`, [lineId, proposalId])) as { id: string }[];
+      if (!existing) throw new Error("Không tìm thấy dòng đề xuất.");
+      await exec(
+        `UPDATE supply_q_proposal_lines SET line_no = ?, item_name = ?, item_key = ?, unit = ?, qty_proposed = ?, qty_stock = ?, qty_order = ?,
+           departments_text = ?, approval = ?, unit_price = ?, est_cost = ?, note = ?, deviation_note = ? WHERE id = ?`,
+        [input.lineNo, input.name.slice(0, 500), key, input.unit.slice(0, 60), input.qtyProposed, input.qtyStock, input.qtyOrder,
+          input.departmentsText.slice(0, 500), input.approval.slice(0, 500), input.unitPrice, estCost, input.note || null,
+          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null, lineId],
+      );
+      // Hoá đơn đã ghép theo dòng này đi theo tên mới (dùng cho so sánh giá).
+      await exec(`UPDATE supply_q_invoice_lines SET item_key = ? WHERE proposal_line_id = ?`, [key, lineId]);
+      await exec(`DELETE FROM supply_q_proposal_allocations WHERE line_id = ?`, [lineId]);
+      await exec(`DELETE FROM supply_q_dept_overrides WHERE proposal_line_id = ?`, [lineId]);
+    } else {
+      await exec(
+        `INSERT INTO supply_q_proposal_lines (id, proposal_id, line_no, item_name, item_key, unit, qty_proposed, qty_stock, qty_order, departments_text, approval, unit_price, est_cost, note, deviation_note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, proposalId, input.lineNo, input.name.slice(0, 500), key, input.unit.slice(0, 60), input.qtyProposed, input.qtyStock, input.qtyOrder,
+          input.departmentsText.slice(0, 500), input.approval.slice(0, 500), input.unitPrice, estCost, input.note || null,
+          deviates ? input.deviationNote.trim().slice(0, 2000) || null : null],
+      );
+    }
+    const departments = new Map<string, { qty: number; requested: number }>();
+    for (const item of requested) departments.set(item.department.slice(0, 40), { qty: 0, requested: item.qty });
+    for (const item of approved) {
+      const entry = departments.get(item.department.slice(0, 40)) ?? { qty: 0, requested: 0 };
+      entry.qty += item.qty;
+      departments.set(item.department.slice(0, 40), entry);
+    }
+    for (const [department, value] of departments) {
+      await exec(`INSERT INTO supply_q_proposal_allocations (line_id, department, qty, qty_requested) VALUES (?, ?, ?, ?)`, [id, department, value.qty, value.requested]);
+    }
+    await recomputeProposalTotal(exec, proposalId);
+    return id;
+  });
+}
+
+/** Xoá một dòng đề xuất; dòng hoá đơn đã ghép với nó chuyển thành "ngoài đề xuất". */
+export async function deleteProposalLine(lineId: string) {
+  await transaction(async (exec) => {
+    const [line] = (await exec(`SELECT proposal_id FROM supply_q_proposal_lines WHERE id = ?`, [lineId])) as { proposal_id: string }[];
+    if (!line) throw new Error("Không tìm thấy dòng đề xuất.");
+    const linked = (await exec(`SELECT id, item_name FROM supply_q_invoice_lines WHERE proposal_line_id = ?`, [lineId])) as { id: string; item_name: string }[];
+    for (const item of linked) {
+      await exec(`UPDATE supply_q_invoice_lines SET proposal_line_id = NULL, item_key = ? WHERE id = ?`, [itemKey(item.item_name), item.id]);
+    }
+    await exec(`DELETE FROM supply_q_dept_overrides WHERE proposal_line_id = ?`, [lineId]);
+    await exec(`DELETE FROM supply_q_proposal_lines WHERE id = ?`, [lineId]);
+    await recomputeProposalTotal(exec, line.proposal_id);
+  });
+}
+
+export type InvoiceLineInput = {
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPriceWithVat: number;
+  vatRate: number | null;
+  promotional: boolean;
+  proposalLineId: string | null;
+};
+
+/** Thêm hoặc sửa một dòng hàng của hoá đơn đã lưu. */
+export async function upsertInvoiceLine(invoiceId: string, lineId: string | null, input: InvoiceLineInput) {
+  const [invoice] = await sql<Record<string, unknown>>(`SELECT id, year, quarter FROM supply_q_invoices WHERE id = ?`, [invoiceId]);
+  if (!invoice) throw new Error("Không tìm thấy hoá đơn.");
+  let key = itemKey(input.name);
+  if (input.proposalLineId && !input.promotional) {
+    const [target] = await sql<Record<string, unknown>>(
+      `SELECT pl.item_key, p.year, p.quarter FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.id = ?`,
+      [input.proposalLineId],
+    );
+    if (!target) throw new Error("Không tìm thấy mặt hàng đề xuất.");
+    if (n(target.year) !== n(invoice.year) || n(target.quarter) !== n(invoice.quarter)) throw new Error("Mặt hàng đề xuất thuộc quý khác.");
+    key = String(target.item_key);
+  }
+  const price = input.promotional ? 0 : input.unitPriceWithVat;
+  const totalWithVat = Math.round(input.quantity * price);
+  const vat = input.vatRate ?? 0;
+  const amount = vat ? Math.round(totalWithVat / (1 + vat)) : totalWithVat;
+  const unitPrice = input.quantity ? Math.round((amount / input.quantity) * 100) / 100 : 0;
+  const values = [input.name.slice(0, 500), key, input.unit.slice(0, 60), input.quantity, unitPrice, amount, input.vatRate, totalWithVat, price,
+    input.promotional ? null : input.proposalLineId, input.promotional ? 1 : 0];
+  if (lineId) {
+    const [line] = await sql<Record<string, unknown>>(`SELECT id FROM supply_q_invoice_lines WHERE id = ? AND invoice_id = ?`, [lineId, invoiceId]);
+    if (!line) throw new Error("Không tìm thấy dòng hoá đơn.");
+    await sql(
+      `UPDATE supply_q_invoice_lines SET item_name = ?, item_key = ?, unit = ?, quantity = ?, unit_price = ?, amount = ?, vat_rate = ?, total_with_vat = ?,
+         unit_price_with_vat = ?, proposal_line_id = ?, promotional = ? WHERE id = ?`,
+      [...values, lineId],
+    );
+    return lineId;
+  }
+  const [{ next }] = await sql<{ next: number }>(`SELECT COALESCE(MAX(line_no), 0) + 1 AS next FROM supply_q_invoice_lines WHERE invoice_id = ?`, [invoiceId]);
+  const id = uuid();
+  await sql(
+    `INSERT INTO supply_q_invoice_lines (item_name, item_key, unit, quantity, unit_price, amount, vat_rate, total_with_vat, unit_price_with_vat, proposal_line_id, promotional, id, invoice_id, year, quarter, line_no)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [...values, id, invoiceId, n(invoice.year), n(invoice.quarter), n(next)],
+  );
+  return id;
+}
+
+export async function deleteInvoiceLine(lineId: string) {
+  await sql(`DELETE FROM supply_q_invoice_lines WHERE id = ?`, [lineId]);
+}
+
+export type InvoiceHeaderInput = {
+  sellerName: string;
+  sellerTaxCode: string;
+  invoiceSerial: string;
+  invoiceNo: string;
+  invoiceDate: string | null;
+  totalAmount: number | null;
+};
+
+export async function updateInvoiceHeader(invoiceId: string, input: InvoiceHeaderInput) {
+  await sql(
+    `UPDATE supply_q_invoices SET seller_name = ?, seller_tax_code = ?, invoice_serial = ?, invoice_no = ?, invoice_date = ?, total_amount = ? WHERE id = ?`,
+    [input.sellerName.slice(0, 255) || null, input.sellerTaxCode.slice(0, 20) || null, input.invoiceSerial.slice(0, 20) || null,
+      input.invoiceNo.slice(0, 20) || null, input.invoiceDate, input.totalAmount, invoiceId],
+  );
 }

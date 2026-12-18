@@ -12,6 +12,7 @@ import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
 import { categoryLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
 import { family, foldText, rankCandidates, similarity } from "@/lib/supply-quarter/matching";
+import { AddInvoiceLine, AddProposalLine, InvoiceHeaderEdit, InvoiceLineActions, ProposalLineActions } from "@/components/supply-quarter/line-editors";
 import { ItemAdjust, type AdjustItem, type AdjustLine } from "@/components/supply-quarter/item-adjust";
 import {
   estimatedPrices,
@@ -269,9 +270,12 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                     {[proposal.docNo && `Số ${proposal.docNo}`, proposal.proposedOn && `ngày ${date(proposal.proposedOn)}`, proposal.requester && `Đề nghị: ${proposal.requester}`, proposal.checker && `Kiểm tra: ${proposal.checker}`, proposal.approver && `Duyệt: ${proposal.approver}`, proposal.sourceFile].filter(Boolean).join(" · ")}
                   </small>
                 </div>
+                <div className="sq-export">
+                {canImport ? <AddProposalLine nextLineNo={Math.max(0, ...proposal.lines.map((line) => line.lineNo)) + 1} proposalId={proposal.id} /> : null}
                 {canDelete ? (
-                  <ConfirmAction action={deleteProposalAction} confirmLabel="Xoá đề xuất" description={`Xoá đề xuất ${proposal.category} Quý ${proposal.quarter}/${proposal.year}? Hoá đơn đã ghi nhận vẫn giữ nguyên nhưng sẽ thành “ngoài đề xuất”.`} fields={{ id: proposal.id }} title="Xoá đề xuất?" triggerClassName="text-button text-danger" triggerLabel="Xoá" />
+                  <ConfirmAction action={deleteProposalAction} confirmLabel="Xoá đề xuất" description={`Xoá đề xuất ${proposal.category} Quý ${proposal.quarter}/${proposal.year}? Hoá đơn đã ghi nhận vẫn giữ nguyên nhưng sẽ thành “ngoài đề xuất”.`} fields={{ id: proposal.id }} title="Xoá đề xuất?" triggerClassName="text-button text-danger" triggerLabel="Xoá phiếu" />
                 ) : null}
+                </div>
               </div>
               <div className="sq-dept-chips">
                 {[...deptTotals.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([department, value]) => (
@@ -280,7 +284,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
               </div>
               <div className="table-wrap">
                 <table className="sq-table">
-                  <thead><tr><th>#</th><th>Tên hàng</th><th>ĐVT</th><th className="num">Đề xuất</th><th className="num">Tồn</th><th className="num">Đặt mua</th><th>Bộ phận</th><th className="num">Đơn giá</th><th className="num">Dự kiến</th><th>Ghi chú</th></tr></thead>
+                  <thead><tr><th>#</th><th>Tên hàng</th><th>ĐVT</th><th className="num">Đề xuất</th><th className="num">Tồn</th><th className="num">Đặt mua</th><th>Bộ phận</th><th className="num">Đơn giá</th><th className="num">Dự kiến</th><th>Ghi chú</th>{canImport ? <th /> : null}</tr></thead>
                   <tbody>
                     {proposal.lines.map((line) => (
                       <tr key={line.id}>
@@ -306,6 +310,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                         <td className="num">{money(line.unitPrice)}</td>
                         <td className="num">{money(line.estCost)}</td>
                         <td className="sq-note">{line.note}</td>
+                        {canImport ? <td><ProposalLineActions canDelete={canDelete} line={line} proposalId={proposal.id} /></td> : null}
                       </tr>
                     ))}
                   </tbody>
@@ -570,14 +575,20 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                       <td><strong>{invoice.sellerName}</strong><small className="sq-muted">{invoice.sellerTaxCode ? `MST ${invoice.sellerTaxCode}` : ""}</small></td>
                       <td>{invoice.invoiceSerial} #{invoice.invoiceNo}</td>
                       <td className="num">{invoice.lines.length}</td>
-                      <td className="num"><strong>{money(invoice.totalAmount)}</strong></td>
+                      <td className="num">
+                        <strong>{money(invoice.totalAmount)}</strong>
+                        {(() => {
+                          const lineSum = invoice.lines.reduce((sum, line) => sum + line.totalWithVat, 0);
+                          return Math.abs(lineSum - invoice.totalAmount) > 5 ? <small className="sq-warn-inline">Tổng các dòng {money(lineSum)}</small> : null;
+                        })()}
+                      </td>
                       <td className="sq-note">{invoice.fileName}</td>
-                      <td>{canDelete ? <ConfirmAction action={deleteInvoiceAction} confirmLabel="Xoá hoá đơn" description={`Xoá hoá đơn ${invoice.invoiceSerial} #${invoice.invoiceNo}?`} fields={{ id: invoice.id }} title="Xoá hoá đơn?" triggerClassName="text-button text-danger" triggerLabel="Xoá" /> : null}</td>
+                      <td className="sq-line-tools">{canImport ? <InvoiceHeaderEdit invoice={invoice} /> : null}{canDelete ? <ConfirmAction action={deleteInvoiceAction} confirmLabel="Xoá hoá đơn" description={`Xoá hoá đơn ${invoice.invoiceSerial} #${invoice.invoiceNo}?`} fields={{ id: invoice.id }} title="Xoá hoá đơn?" triggerClassName="text-button text-danger" triggerLabel="Xoá" /> : null}</td>
                     </tr>
                     <tr className="sq-invoice-lines">
                       <td colSpan={7}>
                         <details>
-                          <summary>Xem {invoice.lines.length} dòng hàng · ghép lại mặt hàng</summary>
+                          <summary>Xem {invoice.lines.length} dòng hàng · sửa / ghép lại mặt hàng</summary>
                           <table className="sq-table sq-table--compact">
                             <tbody>
                               {invoice.lines.map((line) => (
@@ -587,10 +598,12 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                                   <td className="num">{money(line.unitPriceWithVat)}</td>
                                   <td className="num">{money(line.totalWithVat)}</td>
                                   <td>{line.promotional ? "—" : <MatchSelect disabled={!canImport} lineId={line.id} options={options} quantity={line.quantity} suggested={suggestedFor(line.name)} value={line.proposalLineId} />}</td>
+                                  {canImport ? <td className="sq-line-tools"><InvoiceLineActions canDelete={canDelete} invoiceId={invoice.id} line={line} options={options} /></td> : null}
                                 </tr>
                               ))}
                             </tbody>
                           </table>
+                          {canImport ? <AddInvoiceLine invoiceId={invoice.id} options={options} /> : null}
                         </details>
                       </td>
                     </tr>

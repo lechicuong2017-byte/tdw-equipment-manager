@@ -6,6 +6,11 @@ import { can, hasModule, requireAccess } from "@/lib/auth";
 import { parseProposalWorkbook, type ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 import {
   assignInvoiceLine,
+  deleteInvoiceLine,
+  deleteProposalLine,
+  updateInvoiceHeader,
+  upsertInvoiceLine,
+  upsertProposalLine,
   updateInvoiceLine,
   deleteBatch,
   deleteInvoice,
@@ -32,6 +37,7 @@ async function requirePermission(kind: "import" | "delete") {
 }
 
 function fail(error: unknown): { ok: false; error: string } {
+  if (error instanceof z.ZodError) return { ok: false, error: error.issues.map((issue) => issue.message).join("; ") || "Dữ liệu chưa hợp lệ." };
   return { ok: false, error: error instanceof Error ? error.message : "Có lỗi xảy ra, vui lòng thử lại." };
 }
 
@@ -261,6 +267,95 @@ export async function updateLineAction(lineId: string, quantity: number, unitPri
     );
     revalidatePath("/supplies");
     return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+const proposalLineInput = z.object({
+  lineNo: z.coerce.number().int().min(0).max(100000),
+  name: z.string().trim().min(1, "Nhập tên hàng").max(500),
+  unit: z.string().trim().max(60),
+  qtyProposed: z.coerce.number().min(0).max(1e8),
+  qtyStock: z.coerce.number().min(0).max(1e8),
+  qtyOrder: z.coerce.number().min(0).max(1e8),
+  departmentsText: z.string().max(500),
+  approvedText: z.string().max(500),
+  unitPrice: z.coerce.number().min(0).max(1e12),
+  approval: z.string().max(500),
+  note: z.string().max(4000),
+  deviationNote: z.string().max(2000),
+});
+
+export async function saveProposalLineAction(proposalId: string, lineId: string | null, input: unknown): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await upsertProposalLine(z.string().uuid().parse(proposalId), lineId ? z.string().uuid().parse(lineId) : null, proposalLineInput.parse(input));
+    revalidatePath("/supplies");
+    return { ok: true, message: lineId ? "Đã cập nhật dòng đề xuất." : "Đã thêm dòng đề xuất." };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteProposalLineAction(lineId: string): Promise<Result> {
+  try {
+    await requirePermission("delete");
+    await deleteProposalLine(z.string().uuid().parse(lineId));
+    revalidatePath("/supplies");
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+const invoiceLineInput = z.object({
+  name: z.string().trim().min(1, "Nhập tên hàng").max(500),
+  unit: z.string().trim().max(60),
+  quantity: z.coerce.number().positive("Số lượng phải lớn hơn 0").max(1e8),
+  unitPriceWithVat: z.coerce.number().min(0).max(1e12),
+  vatRate: z.number().min(0).max(1).nullable(),
+  promotional: z.boolean(),
+  proposalLineId: z.string().uuid().nullable(),
+});
+
+export async function saveInvoiceLineAction(invoiceId: string, lineId: string | null, input: unknown): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await upsertInvoiceLine(z.string().uuid().parse(invoiceId), lineId ? z.string().uuid().parse(lineId) : null, invoiceLineInput.parse(input));
+    revalidatePath("/supplies");
+    return { ok: true, message: lineId ? "Đã cập nhật dòng hoá đơn." : "Đã thêm dòng hoá đơn." };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteInvoiceLineAction(lineId: string): Promise<Result> {
+  try {
+    await requirePermission("delete");
+    await deleteInvoiceLine(z.string().uuid().parse(lineId));
+    revalidatePath("/supplies");
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+const invoiceHeaderInput = z.object({
+  sellerName: z.string().trim().max(255),
+  sellerTaxCode: z.string().trim().max(20),
+  invoiceSerial: z.string().trim().max(20),
+  invoiceNo: z.string().trim().max(20),
+  invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  totalAmount: z.number().min(0).max(1e13).nullable(),
+});
+
+export async function saveInvoiceHeaderAction(invoiceId: string, input: unknown): Promise<Result> {
+  try {
+    await requirePermission("import");
+    await updateInvoiceHeader(z.string().uuid().parse(invoiceId), invoiceHeaderInput.parse(input));
+    revalidatePath("/supplies");
+    return { ok: true, message: "Đã cập nhật hoá đơn." };
   } catch (error) {
     return fail(error);
   }

@@ -6184,3 +6184,20 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .sq-dialog-body td { vertical-align: top; }
 .sq-btn-sm { font-size: 0.78rem; margin: 0 0 0.3rem; padding: 0.3rem 0.65rem; }
 .sq-ok-inline { color: #047857; display: block; font-size: 0.74rem; margin-top: 0.15rem; }
+.sq-dialog--form { max-width: min(860px, 94vw); }
+.sq-form { display: grid; gap: 0.8rem; }
+.sq-form-grid { display: grid; gap: 0.65rem 0.75rem; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.sq-form-grid > label { display: grid; gap: 0.25rem; align-content: start; }
+.sq-form-grid > label > span { color: #475569; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+.sq-form-grid input, .sq-form-grid select, .sq-form-grid textarea { border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; font-size: 0.9rem; padding: 0.45rem 0.6rem; width: 100%; }
+.sq-form-grid input:disabled { background: var(--surface-muted); color: var(--ink-soft); }
+.sq-form-grid .span-1 { grid-column: span 1; }
+.sq-form-grid .span-2 { grid-column: span 2; }
+.sq-form-grid .span-3 { grid-column: span 3; }
+.sq-form-grid .span-4 { grid-column: span 4; }
+.sq-form-grid .span-5 { grid-column: span 5; }
+.sq-form-grid .span-6 { grid-column: 1 / -1; }
+.sq-form-grid .sq-check { align-self: end; padding-bottom: 0.5rem; }
+.sq-form-grid .sq-check input { width: auto; }
+.sq-row-actions { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; white-space: nowrap; }
+@media (max-width: 720px) { .sq-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sq-form-grid > label { grid-column: span 2 !important; } }
