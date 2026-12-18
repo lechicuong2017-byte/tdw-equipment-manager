@@ -1,12 +1,27 @@
 import Link from "next/link";
 import { AppIcon } from "@/components/app-icon";
+import { NotificationBell } from "@/components/notification-bell";
 import { hasModule, requireAccess } from "@/lib/auth";
+import { loadNotifications, notificationModuleLabels } from "@/lib/notifications";
 import "@/app/it-costs.css";
 
 export const metadata = { title: "Chọn phân hệ" };
+export const dynamic = "force-dynamic";
+
+const notificationModuleByHref: Record<string, string> = {
+  "/dashboard": "equipment",
+  "/vehicles": "vehicles",
+  "/supplies": "supplies",
+  "/it-costs": "it_costs",
+};
 
 export default async function ModulesPage() {
-  const { access } = await requireAccess();
+  const { supabase, access } = await requireAccess();
+  const notifications = await loadNotifications(supabase, access);
+  const unreadByModule = new Map<string, number>();
+  for (const item of notifications) {
+    if (!item.read) unreadByModule.set(item.module, (unreadByModule.get(item.module) ?? 0) + 1);
+  }
   const modules = [
     { href: "/surveys", icon: "inspection" as const, eyebrow: "LẮNG NGHE & KẾT NỐI", title: "Khảo sát công ty", description: "Tạo câu hỏi, chia sẻ khảo sát với nhân viên và tổng hợp kết quả bằng Excel.", available: hasModule(access, "surveys"), tone: "violet" },
     {
@@ -42,6 +57,9 @@ export default async function ModulesPage() {
 
   return (
     <section className="module-picker-page">
+      <div className="module-picker-toolbar">
+        <NotificationBell items={notifications} moduleLabels={notificationModuleLabels} />
+      </div>
       <div className="module-picker-heading">
         <p className="eyebrow">TDW MANAGEMENT</p>
         <h1>Chọn phân hệ làm việc</h1>
@@ -51,6 +69,11 @@ export default async function ModulesPage() {
         {modules.map((module) => module.available ? (
           <Link className={`module-picker-card module-picker-${module.tone}`} href={module.href} key={module.href}>
             <span className="module-picker-icon"><AppIcon name={module.icon} size={34} /></span>
+            {unreadByModule.get(notificationModuleByHref[module.href] ?? "") ? (
+              <span className="module-picker-alert" title="Thông báo chưa đọc">
+                {unreadByModule.get(notificationModuleByHref[module.href] ?? "")} thông báo
+              </span>
+            ) : null}
             <p className="eyebrow">{module.eyebrow}</p>
             <h2>{module.title}</h2>
             <p>{module.description}</p>
