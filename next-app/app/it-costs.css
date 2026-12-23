@@ -539,3 +539,6 @@
 .app-modal .form-error:empty {
   display: none;
 }
+.it-period-list > div > span:first-child {
+  flex: 1;
+}

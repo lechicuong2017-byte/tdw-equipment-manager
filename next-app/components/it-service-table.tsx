@@ -1,6 +1,9 @@
 "use client";
 // Mỗi dịch vụ một dòng: hạn hiện tại, tình trạng, hóa đơn gần nhất và thao tác gia hạn.
-import { ModalTrigger } from "@/components/app-modal";
+import { useContext, type ComponentProps } from "react";
+import { ActionSuccessContext, useActionToast } from "@/components/action-toast";
+import { deleteItEntity } from "@/app/(protected)/it-costs/actions";
+import { ConfirmAction, ModalTrigger } from "@/components/app-modal";
 import { ItCostImport } from "@/components/it-cost-import";
 import { ItPeriodForm, ItServiceForm } from "@/components/it-cost-forms";
 import type { ItCategory, ItPeriod, ItService } from "@/lib/it-costs";
@@ -9,8 +12,26 @@ import { formatDate, formatMoney } from "@/lib/format";
 
 export type ItServiceTableRow = ReturnType<typeof buildItServiceRows<ItService, ItPeriod>>[number];
 
-export function ItServiceTable({ rows, categories, services, periods, manage, importable }: {
-  rows: ItServiceTableRow[]; categories: ItCategory[]; services: ItService[]; periods: ItPeriod[]; manage: boolean; importable: boolean;
+/** Dòng bị xóa biến mất ngay khi danh sách làm mới, nên báo kết quả và đóng popup cha trước khi trả về. */
+function DeleteItem(props: Omit<ComponentProps<typeof ConfirmAction>, "action">) {
+  const { showToast } = useActionToast(), closeParent = useContext(ActionSuccessContext);
+  return (
+    <ConfirmAction
+      {...props}
+      action={async (form) => {
+        const result = await deleteItEntity(form);
+        if (result.success) {
+          showToast(result.success);
+          closeParent();
+        }
+        return result;
+      }}
+    />
+  );
+}
+
+export function ItServiceTable({ rows, categories, services, periods, manage, importable, canDelete }: {
+  rows: ItServiceTableRow[]; categories: ItCategory[]; services: ItService[]; periods: ItPeriod[]; manage: boolean; importable: boolean; canDelete: boolean;
 }) {
   if (!rows.length) return <p className="muted">Chưa có dịch vụ phù hợp.</p>;
   return (
@@ -61,6 +82,13 @@ export function ItServiceTable({ rows, categories, services, periods, manage, im
                                   <ItPeriodForm services={services} initial={p} />
                                 </ModalTrigger>
                               ) : null}
+                              {manage && canDelete ? (
+                                <DeleteItem
+                                  title="Xóa thời hạn này?"
+                                  fields={{ kind: "period", id: p.id, version: p.version }}
+                                  description={`Xóa kỳ ${formatDate(p.starts_on)} → ${formatDate(p.expires_on)} của “${service.name}”. Khoản chi và hóa đơn vẫn được giữ.`}
+                                />
+                              ) : null}
                             </div>
                           ))}
                         </div>
@@ -76,6 +104,15 @@ export function ItServiceTable({ rows, categories, services, periods, manage, im
                       <ModalTrigger title="Sửa dịch vụ CNTT" triggerLabel="Sửa" triggerClassName="text-button">
                         <ItServiceForm categories={categories} initial={service} />
                       </ModalTrigger>
+                    ) : null}
+                    {manage && canDelete ? (
+                      <DeleteItem
+                        title="Xóa dịch vụ này?" triggerAriaLabel={`Xóa ${service.name}`}
+                        fields={{ kind: "service", id: service.id, version: service.version }}
+                        description={`Xóa “${service.name}” và các thời hạn của dịch vụ này, không khôi phục được. ${extra
+                          ? `Dịch vụ này đã có khoản chi (gần nhất ${formatMoney(extra.last_amount)}). Khoản chi và hóa đơn vẫn được giữ và vẫn tính vào báo cáo. Nếu khoản chi cũng nhập nhầm, vào Chi phí & hóa đơn để hủy.`
+                          : "Dịch vụ này chưa có khoản chi nên tổng chi phí không đổi."}`}
+                      />
                     ) : null}
                   </div>
                 </td>

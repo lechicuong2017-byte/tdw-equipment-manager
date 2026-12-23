@@ -379,7 +379,7 @@ export default async function ItCostsPage({
               <Link href="/it-costs?tab=services">Xem tất cả dịch vụ →</Link>
             </div>
             {due.length ? (
-              <ItServiceTable rows={due} categories={categories} services={services} periods={periods} manage={manage} importable={importable} />
+              <ItServiceTable rows={due} categories={categories} services={services} periods={periods} manage={manage} importable={importable} canDelete={can(access, "it_costs.delete")} />
             ) : (
               <p className="muted">Chưa có dịch vụ nào đến hạn nhắc.</p>
             )}
@@ -433,6 +433,7 @@ export default async function ItCostsPage({
             periods={periods}
             manage={manage}
             importable={importable}
+            canDelete={can(access, "it_costs.delete")}
           />
         </section>
       ) : null}

@@ -217,6 +217,18 @@ await test("Chi phí IT: dịch vụ, kỳ hạn và gia hạn từ hóa đơn",
   assert.equal(periods[1].renewed_from_id, periods[0].id);
   const overview = (await admin.rpc("it_service_overview")).data as any[];
   assert.equal(overview.find((o) => o.service_id === service.id).last_on, "2031-01-01");
+  const total = async () => ((await admin.rpc("it_cost_summary", { target_filter: {} })).data as any).total;
+  const before = await total();
+  const remove = (who: typeof admin, target_kind: string, target_id: string, target_version = 1) => who.rpc("delete_it_entity", { target_kind, target_id, target_version });
+  assert.match((await remove(user, "service", service.id)).error.message, /IT_FORBIDDEN/);
+  assert.match((await remove(admin, "service", service.id, 9)).error.message, /IT_STALE/);
+  const one = await remove(admin, "period", periods[0].id);
+  assert.equal(one.error, null, one.error?.message); assert.equal(one.data, 1);
+  const all = await remove(admin, "service", service.id);
+  assert.equal(all.error, null, all.error?.message); assert.equal(all.data, 2);
+  assert.equal(((await admin.from("it_services").select("id").eq("id", service.id)).data as any[]).length, 0);
+  assert.equal(((await admin.from("it_service_periods").select("id").eq("service_id", service.id)).data as any[]).length, 0);
+  assert.equal(await total(), before, "xóa dịch vụ không được làm đổi tổng chi phí");
 });
 await test("Kho VPP: không xuất quá tồn", async () => {
   const item = await admin.from("supply_items").insert({ category: "OFFICE_SUPPLY", item_name: "Giấy A4", unit: "Ram" }).select("id").single();

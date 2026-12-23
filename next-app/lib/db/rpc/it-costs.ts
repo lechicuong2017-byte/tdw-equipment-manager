@@ -205,6 +205,32 @@ export const itCostRpcs: Record<string, RpcHandler> = {
     });
   },
 
+  /** Xóa dịch vụ hoặc một kỳ nhập nhầm. Khoản chi và tệp hóa đơn luôn được giữ, chỉ gỡ khỏi dịch vụ/kỳ bị xóa. */
+  async delete_it_entity({ target_kind, target_id, target_version }, ctx) {
+    if (!ctx.session.userId || !hasPermission(ctx, "it_costs.manage") || !hasPermission(ctx, "it_costs.delete")) raise("IT_FORBIDDEN");
+    const table = ({ service: "it_services", period: "it_service_periods" } as Record<string, string>)[target_kind];
+    if (!table) raise("IT_INVALID_KIND");
+    return tx(ctx, async (t) => {
+      const cur = await t.one<{ version: number }>(`SELECT version FROM ${table} WHERE id = ? FOR UPDATE`, [target_id]);
+      if (!cur || Number(cur.version) !== Number(target_version)) raise("IT_STALE");
+      const kept = target_kind === "service"
+        ? await t.update("it_cost_entry_lines", { service_id: null, period_id: null }, { service_id: target_id })
+        : await t.update("it_cost_entry_lines", { period_id: null }, { period_id: target_id });
+      const periods = target_kind === "period" ? [{ id: String(target_id) }]
+        : await t.rows<{ id: string }>("SELECT id FROM it_service_periods WHERE service_id = ? FOR UPDATE", [target_id]);
+      for (const p of periods) {
+        await t.delete("it_document_links", { period_id: p.id });
+        await t.update("it_service_periods", { renewed_from_id: null }, { renewed_from_id: p.id });
+      }
+      for (const p of periods) await t.delete("it_service_periods", { id: p.id });
+      if (target_kind === "service") {
+        await t.delete("it_document_links", { service_id: target_id });
+        await t.delete("it_services", { id: target_id });
+      }
+      return kept;
+    });
+  },
+
   async save_it_cost_entry({ target_data: d }, ctx) {
     if (!ctx.session.userId || !hasPermission(ctx, "it_costs.manage")) raise("IT_FORBIDDEN");
     const lines = d?.lines;

@@ -13,6 +13,8 @@ Trong **Đổi phân hệ**, khối **Chi phí công nghệ thông tin** nằm s
 5. **Báo cáo** xem chi phí theo danh mục × tháng và tình trạng hiệu lực; xuất Excel hoặc PDF.
 6. **+ Nhập tay** dùng khi không có hóa đơn. Hợp đồng, DOCX và chứng từ chỉ lưu hồ sơ nằm ở **Chi phí & hóa đơn → Lưu hợp đồng / DOCX** và **Hồ sơ chứng từ**.
 
+7. **Xóa** ở dòng dịch vụ (hoặc từng kỳ trong **Thời hạn**) dùng khi nhập nhầm, chỉ hiện với người có quyền xóa. Khoản chi và tệp hóa đơn vẫn giữ và vẫn tính vào báo cáo; muốn bỏ khoản chi thì hủy ở **Chi phí & hóa đơn**.
+
 Lỗi giữ nguyên dữ liệu để thử lại. Đóng popup hủy tác vụ đọc và xóa preview.
 
 ### Tình trạng hiệu lực
@@ -30,7 +32,7 @@ Tính tại một nơi, `next-app/lib/it-service-status.ts`, dùng chung cho T�
 - Mỗi kỳ gia hạn là một bản ghi. Kỳ tương lai không làm kỳ đang sử dụng biến mất. Ngày hết hạn còn hiệu lực đến hết ngày đó theo giờ Việt Nam; từ ngày tiếp theo vào Lịch sử. Kỳ chồng ngày yêu cầu xác nhận.
 - Nguồn nhập là `document_id + source_key`, độc lập với vị trí người dùng sắp xếp/xem trước. Import không upsert theo số dòng hay tên file. Request ID chống bấm lưu lặp; version chống sửa trên dữ liệu cũ.
 - Hash nhận diện tải lại cùng tệp. Hóa đơn còn có khóa MST/ký hiệu/số để chặn bản sao khác tệp. Hợp đồng và hóa đơn liên quan cần liên kết hồ sơ đã có; parser gợi ý theo số tham chiếu, người dùng xác nhận.
-- Gỡ liên kết không xóa tệp hay tiền. Hủy khoản chi là thao tác riêng; dữ liệu và audit vẫn được giữ. Dịch vụ/danh mục dùng lưu trữ/ngừng sử dụng thay vì xóa lịch sử.
+- Gỡ liên kết không xóa tệp hay tiền. Hủy khoản chi là thao tác riêng; dữ liệu và audit vẫn được giữ. Dịch vụ ngừng dùng thì chuyển trạng thái để giữ lịch sử; chỉ xóa khi nhập nhầm (`delete_it_entity`).
 
 ## Bản đồ mã nguồn
 
@@ -73,7 +75,7 @@ Migration bổ sung: `supabase/migrations/202610140001_it_cost_management.sql`. 
 | `it_documents` | Metadata chứng từ, hash và đường dẫn tệp riêng tư; không lưu toàn văn OCR |
 | `it_document_links` | Liên kết chứng từ với khoản chi, dịch vụ hoặc kỳ bằng FK |
 
-RPC ghi transaction: `save_it_entity`, `save_it_cost_entry`, `register_it_document`, `link_it_document`. RPC đọc cùng bộ lọc: `it_filtered_costs`, `it_cost_summary`. Không cấp quyền ghi trực tiếp bảng cho client. Các bảng có RLS và audit trigger.
+RPC ghi transaction: `save_it_entity`, `delete_it_entity`, `save_it_cost_entry`, `register_it_document`, `link_it_document`. RPC đọc cùng bộ lọc: `it_filtered_costs`, `it_cost_summary`. Không cấp quyền ghi trực tiếp bảng cho client. Các bảng có RLS và audit trigger.
 
 Module `it_costs`. Admin toàn quyền; manager được xem/quản lý/import/xuất khi được cấp module; viewer/user chỉ xem khi được cấp module. Quyền xóa/cấu hình dành admin theo role mặc định. Migration cập nhật allowlist và mapping quyền bằng định nghĩa đang triển khai, giữ các phân hệ và kiểm tra MFA/chống tự khóa admin.
 

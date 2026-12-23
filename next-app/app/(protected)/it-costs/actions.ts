@@ -69,6 +69,27 @@ export async function saveItEntity(
   revalidatePath("/it-costs");
   return { success: "Đã lưu thông tin.", id: data };
 }
+export async function deleteItEntity(form: FormData): Promise<ItActionState> {
+  const { access, supabase } = await requireModuleAccess("it_costs");
+  if (!can(access, "it_costs.manage") || !can(access, "it_costs.delete"))
+    return { error: "Bạn chưa có quyền xóa mục này." };
+  const parsed = z
+    .object({ kind: z.enum(["service", "period"]), id: z.uuid(), version: z.coerce.number().int() })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: "Mục cần xóa không hợp lệ." };
+  const { data, error } = await supabase.rpc("delete_it_entity", {
+    target_kind: parsed.data.kind,
+    target_id: parsed.data.id,
+    target_version: parsed.data.version,
+  });
+  if (error)
+    return {
+      error: error.message.includes("IT_") ? errorMessage(error.message) : "Không xóa được. Tải lại trang và thử lại.",
+    };
+  revalidatePath("/it-costs");
+  const name = parsed.data.kind === "service" ? "dịch vụ" : "thời hạn";
+  return { success: Number(data) ? `Đã xóa ${name}. Khoản chi và hóa đơn vẫn được giữ.` : `Đã xóa ${name}.` };
+}
 export async function saveItEntry(input: unknown): Promise<ItActionState> {
   const { access, supabase } = await requireModuleAccess("it_costs");
   if (!can(access, "it_costs.manage"))
