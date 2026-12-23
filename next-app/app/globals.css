@@ -2053,47 +2053,13 @@ tbody tr.asset-row.interactive-data-row:focus-visible > td:first-child {
   padding: 0 0 1rem;
 }
 
-.filter-bar--liquidated {
+.filter-bar--four {
   grid-template-columns: minmax(260px, 1.55fr) repeat(3, minmax(150px, 1fr));
 }
 
-.asset-scope-nav {
-  align-items: center;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  gap: 0.5rem;
-  margin: -0.35rem -0.1rem 1rem;
-  padding: 0 0 0.8rem;
-}
 
-.asset-scope-nav a {
-  align-items: center;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  color: var(--ink-soft);
-  display: inline-flex;
-  font-size: 0.75rem;
-  font-weight: 800;
-  gap: 0.45rem;
-  padding: 0.55rem 0.8rem;
-}
 
-.asset-scope-nav a span {
-  align-items: center;
-  background: var(--surface-muted);
-  border-radius: 999px;
-  display: inline-flex;
-  font-size: 0.66rem;
-  justify-content: center;
-  min-width: 1.6rem;
-  padding: 0.15rem 0.4rem;
-}
 
-.asset-scope-nav a.active {
-  background: var(--brand-soft);
-  border-color: #c5e5ec;
-  color: var(--brand-dark);
-}
 
 .liquidation-form {
   display: grid;
@@ -5485,15 +5451,6 @@ tbody tr.asset-row.interactive-data-row:focus-visible > td:first-child {
     padding: 1rem;
   }
 
-  .asset-scope-nav {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .asset-scope-nav a {
-    justify-content: space-between;
-  }
-
   .liquidation-form {
     grid-template-columns: 1fr;
   }
@@ -6215,3 +6172,34 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .sq-buy-reason input { border: 1px solid #cbd5e1; border-radius: 8px; flex: 1; font: inherit; font-size: 0.86rem; padding: 0.35rem 0.55rem; }
 .sq-buy-reason-input { border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 0.86rem; padding: 0.35rem 0.55rem; }
 .sq-buy-picker .primary-button { justify-self: start; }
+
+/* ── Tabs dùng chung cho các trang thiết bị ── */
+.section-tabs { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 24px rgba(15, 37, 55, 0.04); display: flex; gap: 0.35rem; margin-bottom: 1.25rem; overflow-x: auto; padding: 0.4rem; scrollbar-width: thin; }
+.section-tabs a { align-items: center; border-radius: 11px; color: var(--ink-soft); display: flex; flex: 1 0 auto; font-size: 0.82rem; font-weight: 750; gap: 0.5rem; justify-content: center; min-height: 48px; padding: 0 0.9rem; text-decoration: none; transition: background 160ms ease, color 160ms ease; white-space: nowrap; }
+.section-tabs a:hover { background: var(--surface-muted); color: var(--ink); }
+.section-tabs a:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.section-tabs a.active { background: linear-gradient(135deg, #e2f4f8, #d8eef5); box-shadow: inset 0 0 0 1px #c1e4ec; color: var(--brand-dark); }
+.section-tabs svg { flex: none; }
+.section-tabs-count { background: #edf1f5; border-radius: 999px; font-size: 0.72rem; min-width: 1.7rem; padding: 0.15rem 0.45rem; text-align: center; }
+.section-tabs a.active .section-tabs-count { background: var(--surface); }
+.section-tabs-count.is-alert, .section-tabs a.active .section-tabs-count.is-alert { background: var(--red-soft); color: var(--red); }
+
+@media (max-width: 700px) { .section-tabs { flex-wrap: wrap; } .section-tabs a { flex: 1 1 calc(50% - 0.35rem); min-height: 46px; padding: 0 0.5rem; } }
+
+/* ── Gia hạn nhanh kế hoạch bảo trì ── */
+.plan-repeat-note { display: block; }
+.plan-status-cell { align-items: flex-start; display: flex; flex-direction: column; gap: 0.45rem; }
+.quick-extend-button { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 9px; color: var(--brand-dark); cursor: pointer; font-size: 0.74rem; font-weight: 750; min-height: 32px; padding: 0 0.75rem; white-space: nowrap; }
+.quick-extend-button:hover { background: var(--brand-soft); border-color: var(--brand); }
+.quick-extend-button.is-overdue { background: var(--brand); border-color: var(--brand); color: #fff; }
+.quick-extend-button.is-overdue:hover { background: var(--brand-dark); }
+.quick-extend-current, .quick-extend-note { color: var(--ink-soft); font-size: 0.8rem; margin: 0; }
+.quick-extend-options { border: 0; display: grid; gap: 0.5rem; margin: 0; min-width: 0; padding: 0; }
+.quick-extend-options legend { color: var(--ink-soft); font-size: 0.74rem; font-weight: 700; margin-bottom: 0.4rem; padding: 0; }
+.data-form .quick-extend-options label { align-items: center; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; display: grid; gap: 0.7rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 52px; padding: 0.5rem 0.8rem; }
+.data-form .quick-extend-options label:has(input[type="radio"]:checked) { background: var(--brand-soft); border-color: var(--brand); }
+.quick-extend-options input[type="radio"] { accent-color: var(--brand); height: 18px; margin: 0; min-height: 0; padding: 0; width: 18px; }
+.quick-extend-options input[type="date"] { min-height: 38px; width: auto; }
+.quick-extend-options label > span { display: grid; gap: 0.1rem; }
+.quick-extend-options small { color: var(--ink-soft); font-weight: 500; }
+.quick-extend-options b { color: var(--ink); white-space: nowrap; }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AppIcon } from "@/components/app-icon";
 import { PageHeader } from "@/components/page-header";
+import { SectionTabs } from "@/components/section-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import {
   formatDate,
@@ -14,7 +15,15 @@ import type { Asset, DashboardStats } from "@/lib/types";
 
 export const metadata = { title: "Tổng quan" };
 
-export default async function DashboardPage() {
+const dashboardTabs = [
+  { key: "recent", label: "Cập nhật gần đây", icon: "timeline", href: "/dashboard" },
+  { key: "status", label: "Phân bổ trạng thái", icon: "health", href: "/dashboard?tab=status" },
+  { key: "components", label: "Linh kiện", icon: "component", href: "/dashboard?tab=components" },
+] as const;
+
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const params = await searchParams;
+  const tab = (dashboardTabs.find((item) => item.key === params.tab) ?? dashboardTabs[0]).key;
   const { supabase, access } = await requireAccess();
   const currentYear = Number(vietnamToday().slice(0, 4));
   const [{ data: statsData }, { data: recentAssets }] = await Promise.all([
@@ -93,7 +102,9 @@ export default async function DashboardPage() {
         </article>
       </section>
 
-      <section className="metric-grid metric-grid-components" aria-label="Chỉ số linh kiện">
+      <SectionTabs active={tab} label="Mục tổng quan" tabs={[...dashboardTabs]} />
+
+      {tab === "components" ? <section className="metric-grid metric-grid-components" aria-label="Chỉ số linh kiện">
         <article className="metric-card metric-tone-blue">
           <span className="metric-icon"><AppIcon name="device" /></span>
           <p>Thiết bị hoàn chỉnh</p>
@@ -118,9 +129,9 @@ export default async function DashboardPage() {
           <strong>{formatNumber(stats.available_components)}</strong>
           <small>Sẵn sàng để gắn hoặc đang lưu kho</small>
         </article>
-      </section>
+      </section> : null}
 
-      <section className="dashboard-grid">
+      {tab === "status" ? <section>
         <article className="panel">
           <div className="panel-heading">
             <div>
@@ -153,7 +164,9 @@ export default async function DashboardPage() {
             )}
           </div>
         </article>
+      </section> : null}
 
+      {tab === "recent" ? <section>
         <article className="panel panel-wide">
           <div className="panel-heading">
             <div>
@@ -199,7 +212,7 @@ export default async function DashboardPage() {
             </table>
           </div>
         </article>
-      </section>
+      </section> : null}
     </>
   );
 }

@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppIcon } from "@/components/app-icon";
 import { AssetQrLabels } from "@/components/asset-qr-labels";
 import { AssetReportExportConfigurator } from "@/components/asset-report-export-configurator";
 import { PageHeader } from "@/components/page-header";
 import { ReportExportConfigurator } from "@/components/report-export-configurator";
+import { ReportTabs } from "@/components/report-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import type { AssetQrData } from "@/lib/asset-qr";
 import { getEquipmentReport } from "@/lib/equipment-report-catalog";
@@ -84,11 +84,12 @@ export default async function EquipmentReportPage({ params }: { params: Promise<
   return (
     <>
       <PageHeader
-        actions={<Link className="secondary-button" href="/reports">← Tất cả báo cáo</Link>}
         eyebrow={report.eyebrow}
         title={report.title}
         description={report.description}
       />
+
+      <ReportTabs access={access} active={report.slug} />
 
       {report.slug === "assets" ? (
         <section className={`panel report-detail-panel report-detail-panel--${report.tone}`}>

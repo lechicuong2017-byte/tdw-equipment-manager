@@ -3,8 +3,11 @@ import { ConfirmAction, ModalTrigger } from "@/components/app-modal";
 import { SoftwareForm } from "@/components/software-form";
 import { InteractiveTableRow } from "@/components/interactive-table-row";
 import { PageHeader } from "@/components/page-header";
+import { SectionTabs } from "@/components/section-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import { formatDate, vietnamToday } from "@/lib/format";
+import { addDays } from "@/lib/maintenance-schedule";
+import { LICENSE_SOON_DAYS } from "@/lib/notifications";
 import { deleteSoftwareLicense } from "./actions";
 
 export const metadata = { title: "Phần mềm" };
@@ -15,6 +18,23 @@ const softwareStatusLabels: Record<string, string> = {
   EXPIRED: "Đã hết hạn",
   SUSPENDED: "Tạm dừng",
 };
+
+const licenseTabs = [
+  { key: "all", label: "Tất cả", icon: "software", status: null, empty: "Chưa có bản quyền phần mềm." },
+  { key: "active", label: "Đang hoạt động", icon: "checkCircle", status: "ACTIVE", empty: "Không có bản quyền nào đang hoạt động." },
+  { key: "expiring", label: "Sắp hết hạn", icon: "timeline", status: "EXPIRING", empty: `Không có bản quyền nào hết hạn trong ${LICENSE_SOON_DAYS} ngày tới.` },
+  { key: "expired", label: "Đã hết hạn", icon: "alertCircle", status: "EXPIRED", empty: "Không có bản quyền nào hết hạn." },
+  { key: "suspended", label: "Tạm dừng", icon: "archive", status: "SUSPENDED", empty: "Không có bản quyền nào tạm dừng." },
+] as const;
+
+/** Mỗi bản quyền thuộc đúng một trạng thái: ngày hết hạn được ưu tiên hơn trạng thái đã lưu. */
+function licenseStatus(license: { expiry_date: string | null; status: string }, today: string) {
+  if (license.expiry_date && license.expiry_date < today) return "EXPIRED";
+  if (license.status === "ACTIVE" && license.expiry_date && license.expiry_date <= addDays(today, LICENSE_SOON_DAYS)) {
+    return "EXPIRING";
+  }
+  return license.status;
+}
 
 type RelatedAsset =
   | {
@@ -134,7 +154,9 @@ function SoftwareLicenseDetail({
   );
 }
 
-export default async function SoftwarePage() {
+export default async function SoftwarePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const params = await searchParams;
+  const tab = licenseTabs.find((item) => item.key === params.tab) ?? licenseTabs[0];
   const { supabase, access } = await requireAccess();
   const canManage = can(access, "software.manage");
   const [{ data: assets }, { data: licenses }, { data: softwareNames }] = await Promise.all([
@@ -152,7 +174,7 @@ export default async function SoftwarePage() {
       )
       .order("expiry_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: false })
-      .limit(100),
+      .limit(1000),
     canManage ? supabase
       .from("settings")
       .select("display_name")
@@ -164,6 +186,8 @@ export default async function SoftwarePage() {
   const canDelete = can(access, "software.delete");
   const showActions = canManage || canDelete;
   const today = vietnamToday();
+  const allLicenses = (licenses ?? []).map((license) => ({ ...license, displayStatus: licenseStatus(license, today) }));
+  const visibleLicenses = tab.status ? allLicenses.filter((license) => license.displayStatus === tab.status) : allLicenses;
 
   return (
     <>
@@ -187,13 +211,28 @@ export default async function SoftwarePage() {
         ) : null}
       />
 
+      <SectionTabs
+        active={tab.key}
+        label="Mục bản quyền phần mềm"
+        tabs={licenseTabs.map((item) => ({
+          key: item.key,
+          label: item.label,
+          icon: item.icon,
+          count: item.status
+            ? allLicenses.filter((license) => license.displayStatus === item.status).length
+            : allLicenses.length,
+          alert: item.key === "expired",
+          href: item.key === "all" ? "/software" : `/software?tab=${item.key}`,
+        }))}
+      />
+
       <section className="panel module-table">
         <div className="panel-heading">
           <div>
             <p className="eyebrow">DANH SÁCH</p>
-            <h2>Bản quyền đang quản lý</h2>
+            <h2>{tab.key === "all" ? "Bản quyền đang quản lý" : `Bản quyền: ${tab.label.toLowerCase()}`}</h2>
           </div>
-          <small>{licenses?.length ?? 0} bản ghi</small>
+          <small>{visibleLicenses.length} bản ghi</small>
         </div>
         <div className="table-wrap">
           <table>
@@ -208,13 +247,11 @@ export default async function SoftwarePage() {
               </tr>
             </thead>
             <tbody>
-              {(licenses ?? []).map((license) => {
+              {visibleLicenses.map((license) => {
                 const asset = getRelatedAsset(license.assets);
                 const assignments = (license.software_license_assets ?? []) as LicenseAssignment[];
-                const isExpired = Boolean(
-                  license.expiry_date && license.expiry_date < today,
-                );
-                const displayStatus = isExpired ? "EXPIRED" : license.status;
+                const { displayStatus } = license;
+                const isExpired = displayStatus === "EXPIRED";
                 return (
                   <InteractiveTableRow key={license.id}>
                     <td>
@@ -318,10 +355,10 @@ export default async function SoftwarePage() {
                   </InteractiveTableRow>
                 );
               })}
-              {!licenses?.length ? (
+              {!visibleLicenses.length ? (
                 <tr>
                   <td className="empty-cell" colSpan={showActions ? 6 : 5}>
-                    Chưa có bản quyền phần mềm.
+                    {tab.empty}
                   </td>
                 </tr>
               ) : null}

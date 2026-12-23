@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AppIcon } from "@/components/app-icon";
 import { PageHeader } from "@/components/page-header";
+import { ReportTabs } from "@/components/report-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import { equipmentReports } from "@/lib/equipment-report-catalog";
 
@@ -17,6 +18,7 @@ export default async function ReportsPage() {
         title="Trung tâm báo cáo"
         description="Chọn đúng loại báo cáo cần làm; bộ lọc và thao tác xuất sẽ nằm trong từng trang riêng."
       />
+      <ReportTabs access={access} active="all" />
       <section className="report-workspace-section">
         <div className="report-section-heading">
           <div>

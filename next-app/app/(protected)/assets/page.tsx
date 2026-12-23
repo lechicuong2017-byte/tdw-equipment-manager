@@ -5,6 +5,7 @@ import {
   InstantFilterForm,
 } from "@/components/auto-submit-select";
 import { PageHeader } from "@/components/page-header";
+import { SectionTabs } from "@/components/section-tabs";
 import {
   AssetListThumbnail,
   AssetPreviewProvider,
@@ -97,8 +98,16 @@ export default async function AssetsPage({ searchParams }: AssetsPageProps) {
   if (department === "UNASSIGNED") query = query.is("department_id", null);
   else if (department) query = query.eq("department_id", department);
 
-  const [{ data, count }, { data: contextData }] = await Promise.all([
+  const kindCountQuery = (target: string) => supabase
+    .from("assets")
+    .select("id", { count: "exact", head: true })
+    .is("deleted_at", null)
+    .neq("status", "DA_THANH_LY")
+    .eq("asset_kind", target);
+  const [{ data, count }, { count: deviceCount }, { count: componentCount }, { data: contextData }] = await Promise.all([
     query,
+    kindCountQuery("DEVICE"),
+    kindCountQuery("COMPONENT"),
     supabase.rpc("get_asset_list_context", {
       target_scope: scope,
     }),
@@ -171,17 +180,21 @@ export default async function AssetsPage({ searchParams }: AssetsPageProps) {
         }
       />
 
+      <SectionTabs
+        active={scope === "liquidated" ? "liquidated" : kind || "all"}
+        label="Phạm vi thiết bị"
+        tabs={[
+          { key: "all", label: "Tất cả đang quản lý", icon: "assets", count: activeCount ?? 0, href: "/assets" },
+          { key: "DEVICE", label: "Thiết bị hoàn chỉnh", icon: "device", count: deviceCount ?? 0, href: "/assets?kind=DEVICE" },
+          { key: "COMPONENT", label: "Linh kiện", icon: "component", count: componentCount ?? 0, href: "/assets?kind=COMPONENT" },
+          { key: "liquidated", label: "Đã thanh lý", icon: "archive", count: liquidatedCount ?? 0, href: "/assets?scope=liquidated" },
+        ]}
+      />
+
       <section className="panel">
-        <nav aria-label="Phạm vi thiết bị" className="asset-scope-nav">
-          <Link className={scope === "active" ? "active" : ""} href="/assets">
-            Đang quản lý <span>{activeCount ?? 0}</span>
-          </Link>
-          <Link className={scope === "liquidated" ? "active" : ""} href="/assets?scope=liquidated">
-            Đã thanh lý <span>{liquidatedCount ?? 0}</span>
-          </Link>
-        </nav>
-        <InstantFilterForm className={`filter-bar${scope === "liquidated" ? " filter-bar--liquidated" : ""}`}>
+        <InstantFilterForm className="filter-bar filter-bar--four">
           {scope === "liquidated" ? <input name="scope" type="hidden" value="liquidated" /> : null}
+          {scope === "active" && kind ? <input name="kind" type="hidden" value={kind} /> : null}
           <label className="search-field">
             <span aria-hidden="true">⌕</span>
             <AutoSubmitSearchInput
@@ -205,11 +218,13 @@ export default async function AssetsPage({ searchParams }: AssetsPageProps) {
               </option>
             ))}
           </AutoSubmitSelect>
-          <AutoSubmitSelect aria-label="Lọc theo phân loại" defaultValue={kind} name="kind">
-            <option value="">Tất cả phân loại</option>
-            <option value="DEVICE">Thiết bị hoàn chỉnh</option>
-            <option value="COMPONENT">Linh kiện bên trong</option>
-          </AutoSubmitSelect>
+          {scope === "liquidated" ? (
+            <AutoSubmitSelect aria-label="Lọc theo phân loại" defaultValue={kind} name="kind">
+              <option value="">Tất cả phân loại</option>
+              <option value="DEVICE">Thiết bị hoàn chỉnh</option>
+              <option value="COMPONENT">Linh kiện bên trong</option>
+            </AutoSubmitSelect>
+          ) : null}
           {scope === "active" ? (
             <AutoSubmitSelect aria-label="Lọc theo trạng thái" defaultValue={status} name="status">
               <option value="">Tất cả trạng thái</option>

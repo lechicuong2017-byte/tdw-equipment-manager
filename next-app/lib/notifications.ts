@@ -31,7 +31,7 @@ export const notificationModuleLabels: Record<NotificationModule, string> = {
 };
 
 const MAINTENANCE_SOON_DAYS = 7;
-const LICENSE_SOON_DAYS = 30;
+export const LICENSE_SOON_DAYS = 30;
 const WARRANTY_SOON_DAYS = 30;
 const RECENT_EXPIRED_DAYS = 30; // bảo hành/vé quý hết hạn quá lâu thì không nhắc nữa
 const TOLL_SOON_DAYS = 15;
@@ -128,7 +128,7 @@ async function equipmentNotifications(db: Db, today: string): Promise<AppNotific
       title: `${severity === "overdue" ? "Quá hạn bảo trì" : "Sắp đến hạn bảo trì"}: ${batch.title}`,
       detail: `${batch.codes.length > 1 ? `${batch.codes.length} thiết bị (${batch.codes.slice(0, 3).join(", ")}${batch.codes.length > 3 ? "…" : ""})` : batch.codes[0] ?? "Thiết bị"} · ${dueText(days)}`,
       date: batch.date,
-      href: "/maintenance#maintenance-plans",
+      href: `/maintenance?tab=${severity === "overdue" ? "overdue" : "upcoming"}`,
     });
   }
 

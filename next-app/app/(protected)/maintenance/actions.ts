@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import sharp from "sharp";
 import { can, requireAccess } from "@/lib/auth";
+import { formatDate, vietnamToday } from "@/lib/format";
 import { runMaintenanceReminders } from "@/lib/maintenance-reminders";
 import { compactDateForFileName, normalizeUploadedFileName } from "@/lib/upload-file-name";
 
@@ -37,6 +38,13 @@ const planUpdateSchema = z.object({
   note: z.string().trim().max(3000),
   active: formBoolean,
   repeat_enabled: formBoolean,
+  apply_to_batch: formBoolean,
+});
+
+const planExtendSchema = z.object({
+  id: z.uuid("Kế hoạch không hợp lệ"),
+  current_due_date: z.iso.date("Hạn hiện tại không hợp lệ"),
+  next_due_date: z.iso.date("Hãy chọn hạn mới hợp lệ"),
   apply_to_batch: formBoolean,
 });
 
@@ -354,6 +362,57 @@ export async function updateMaintenancePlan(
   revalidatePath("/maintenance");
   const count = typeof updatedCount === "number" ? updatedCount : 0;
   return { success: `Đã cập nhật ${count} kế hoạch.` };
+}
+
+/**
+ * Gia hạn nhanh: chỉ dời hạn tiếp theo, không ghi nhật ký bảo trì.
+ * `current_due_date` là hạn người dùng đang nhìn thấy; hạn đã đổi thì không cập nhật,
+ * nên bấm hai lần hoặc hai người cùng bấm không làm hạn bị dời hai lần.
+ */
+export async function extendMaintenancePlan(
+  _previousState: MaintenanceFormState,
+  formData: FormData,
+): Promise<MaintenanceFormState> {
+  const parsed = planExtendSchema.safeParse(Object.fromEntries(formData.entries()));
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dữ liệu chưa hợp lệ" };
+  }
+  const { id, current_due_date: currentDue, next_due_date: nextDue } = parsed.data;
+  if (nextDue <= currentDue) return { error: "Hạn mới phải sau hạn hiện tại." };
+  if (nextDue < vietnamToday()) return { error: "Hạn mới không được ở trong quá khứ." };
+
+  const { supabase, access } = await requireAccess();
+  if (!can(access, "maintenance.manage")) {
+    return { error: "Bạn không có quyền gia hạn kế hoạch bảo trì." };
+  }
+
+  const { data: plan } = await supabase
+    .from("maintenance_plans")
+    .select("id,batch_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (!plan) return { error: "Không tìm thấy kế hoạch cần gia hạn." };
+
+  let update = supabase
+    .from("maintenance_plans")
+    .update({ next_due_date: nextDue })
+    .eq("active", true)
+    .eq("next_due_date", currentDue);
+  update = parsed.data.apply_to_batch
+    ? update.eq("batch_id", plan.batch_id)
+    : update.eq("id", id);
+  const { data: updated, error } = await update.select("id");
+  if (error) return { error: "Không thể gia hạn. Hãy kiểm tra quyền và dữ liệu." };
+  if (!updated?.length) {
+    return { error: "Kế hoạch vừa được thay đổi hoặc đã tạm dừng. Hãy tải lại trang rồi thử lại." };
+  }
+
+  revalidatePath("/maintenance");
+  return {
+    success: updated.length > 1
+      ? `Đã gia hạn ${updated.length} thiết bị đến ${formatDate(nextDue)}.`
+      : `Đã gia hạn đến ${formatDate(nextDue)}.`,
+  };
 }
 
 export async function createMaintenanceLog(

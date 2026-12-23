@@ -6,6 +6,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { execute, query } from "@/lib/db/pool";
 import { DbError } from "@/lib/db/sql";
 import type { Session } from "@/lib/db/builder";
+import { nextMaintenanceDueDate } from "@/lib/maintenance-schedule";
 
 export type HookArgs = {
   row: Record<string, unknown> | null;
@@ -45,15 +46,6 @@ export function assetEffectivePurchaseDate(purchaseDate: unknown, purchaseYear: 
   const y = Number(purchaseYear);
   if (Number.isInteger(y) && y >= 1900 && y <= 2100) return `${y}-12-31`;
   return null;
-}
-
-/** maintenance_add_months: cộng tháng, giữ ngày trong tháng (kẹp về cuối tháng) */
-export function maintenanceAddMonths(anchor: string, months: number) {
-  const [y, m, d] = anchor.slice(0, 10).split("-").map(Number);
-  const start = new Date(Date.UTC(y, m - 1 + months, 1));
-  const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
-  start.setUTCDate(Math.min(d, lastDay));
-  return start.toISOString().slice(0, 10);
 }
 
 const before: Record<string, Record<string, BeforeHook[]>> = {
@@ -193,16 +185,12 @@ on("afterInsert", ["maintenance_logs"], async ({ row, conn, session }) => {
     await execute(conn, "UPDATE maintenance_plans SET active = 0, updated_at = CURRENT_TIMESTAMP(6) WHERE id = ?", [row.plan_id]);
     return;
   }
-  const step = ({ MONTHLY: 1, QUARTERLY: 3, YEARLY: 12 } as Record<string, number>)[plan.frequency];
-  if (!step) throw new DbError("Invalid maintenance frequency", "23514");
-  const due = String(plan.next_due_date).slice(0, 10);
-  const done = String(row.maintenance_date).slice(0, 10);
-  let elapsed = step;
-  let candidate = maintenanceAddMonths(due, elapsed);
-  while (candidate <= done) {
-    elapsed += step;
-    candidate = maintenanceAddMonths(due, elapsed);
-  }
+  const candidate = nextMaintenanceDueDate(
+    String(plan.next_due_date).slice(0, 10),
+    plan.frequency,
+    String(row.maintenance_date).slice(0, 10),
+  );
+  if (!candidate) throw new DbError("Invalid maintenance frequency", "23514");
   await execute(conn, "UPDATE maintenance_plans SET next_due_date = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE id = ?", [candidate, row.plan_id]);
 });
 on("afterUpdate", ["maintenance_logs"], async ({ row, old, conn, session }) => {

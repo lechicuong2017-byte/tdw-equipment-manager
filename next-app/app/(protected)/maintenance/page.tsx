@@ -10,10 +10,13 @@ import { InteractiveTableRow } from "@/components/interactive-table-row";
 import { MaintenanceForms } from "@/components/maintenance-forms";
 import { MaintenanceLogEditor } from "@/components/maintenance-log-editor";
 import { MaintenancePlanEditor } from "@/components/maintenance-plan-editor";
+import { MaintenanceQuickExtend } from "@/components/maintenance-quick-extend";
 import { MaintenanceReminderButton } from "@/components/maintenance-reminder-button";
 import { PageHeader } from "@/components/page-header";
+import { SectionTabs } from "@/components/section-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import { formatDate, formatMoney, vietnamToday } from "@/lib/format";
+import { addDays, MAINTENANCE_UPCOMING_DAYS } from "@/lib/maintenance-schedule";
 import {
   deleteMaintenanceRecord,
   toggleMaintenancePlan,
@@ -39,7 +42,22 @@ function getRelatedAsset(value: RelatedAsset) {
 const PLAN_PAGE_SIZE = 15;
 const LOG_PAGE_SIZE = 20;
 
+type PlanTab = "plans" | "overdue" | "upcoming";
+type MaintenanceTab = PlanTab | "logs";
+const maintenanceTabs: readonly string[] = ["plans", "overdue", "upcoming", "logs"];
+
+const planTabText: Record<PlanTab, { eyebrow: string; title: string; empty: string }> = {
+  plans: { eyebrow: "KẾ HOẠCH", title: "Tất cả kế hoạch bảo trì", empty: "Chưa có kế hoạch bảo trì." },
+  overdue: { eyebrow: "QUÁ HẠN", title: "Kế hoạch đã quá hạn", empty: "Không có kế hoạch nào quá hạn." },
+  upcoming: {
+    eyebrow: "SẮP ĐẾN HẠN",
+    title: `Đến hạn trong ${MAINTENANCE_UPCOMING_DAYS} ngày tới`,
+    empty: `Không có kế hoạch nào đến hạn trong ${MAINTENANCE_UPCOMING_DAYS} ngày tới.`,
+  },
+};
+
 type SearchParams = {
+  tab?: string;
   q?: string;
   department?: string;
   group?: string;
@@ -54,6 +72,9 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
   const { supabase, access } = await requireAccess();
   const canManage = can(access, "maintenance.manage");
   const params = await searchParams;
+  const tab = (maintenanceTabs.includes(String(params.tab)) ? params.tab : "plans") as MaintenanceTab;
+  const today = vietnamToday();
+  const upcomingLimit = addDays(today, MAINTENANCE_UPCOMING_DAYS);
   const search = String(params.q ?? "").trim().slice(0, 80);
   const department = String(params.department ?? "");
   const group = String(params.group ?? "");
@@ -82,26 +103,38 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
   }
   const noAssetMatch = filteredAssetIds !== null && filteredAssetIds.length === 0;
 
-  let planListQuery = supabase
-    .from("maintenance_plans")
-    .select("id, batch_id, scope_type, scope_value, asset_id, title, frequency, next_due_date, note, active, repeat_enabled, assets(id, asset_code, asset_name)", { count: "exact" })
-    .order("active", { ascending: false })
-    .order("next_due_date");
-  if (filteredAssetIds) planListQuery = planListQuery.in("asset_id", noAssetMatch ? ["00000000-0000-0000-0000-000000000000"] : filteredAssetIds);
-  if (planFilter && planFilter !== "none") planListQuery = planListQuery.eq("id", planFilter);
-  if (year) planListQuery = planListQuery.gte("next_due_date", `${year}-01-01`).lte("next_due_date", `${year}-12-31`);
-  planListQuery = planListQuery.range((planPage - 1) * PLAN_PAGE_SIZE, planPage * PLAN_PAGE_SIZE - 1);
+  const noMatchIds = ["00000000-0000-0000-0000-000000000000"];
+  const buildPlanQuery = (target: PlanTab, countOnly: boolean) => {
+    let query = supabase
+      .from("maintenance_plans")
+      .select("id, batch_id, scope_type, scope_value, asset_id, title, frequency, next_due_date, note, active, repeat_enabled, assets(id, asset_code, asset_name)", { count: "exact", head: countOnly })
+      .order("active", { ascending: false })
+      .order("next_due_date")
+      .order("id");
+    if (filteredAssetIds) query = query.in("asset_id", noAssetMatch ? noMatchIds : filteredAssetIds);
+    if (planFilter && planFilter !== "none") query = query.eq("id", planFilter);
+    if (year) query = query.gte("next_due_date", `${year}-01-01`).lte("next_due_date", `${year}-12-31`);
+    if (target === "overdue") query = query.eq("active", true).lt("next_due_date", today);
+    if (target === "upcoming") {
+      query = query.eq("active", true).gte("next_due_date", today).lte("next_due_date", upcomingLimit);
+    }
+    return query;
+  };
+  const planTab: PlanTab = tab === "logs" ? "plans" : tab;
+  // Tab nhật ký chỉ cần số đếm của kế hoạch, không tải danh sách.
+  let planListQuery = buildPlanQuery(planTab, tab === "logs");
+  if (tab !== "logs") planListQuery = planListQuery.range((planPage - 1) * PLAN_PAGE_SIZE, planPage * PLAN_PAGE_SIZE - 1);
 
   let logListQuery = supabase
     .from("maintenance_logs")
-    .select("id, asset_id, plan_id, maintenance_date, action_type, description, cost, vendor, warranty_months, performed_by, note, assets(id, asset_code, asset_name)", { count: "exact" })
+    .select("id, asset_id, plan_id, maintenance_date, action_type, description, cost, vendor, warranty_months, performed_by, note, assets(id, asset_code, asset_name)", { count: "exact", head: tab !== "logs" })
     .order("maintenance_date", { ascending: false })
     .order("created_at", { ascending: false });
-  if (filteredAssetIds) logListQuery = logListQuery.in("asset_id", noAssetMatch ? ["00000000-0000-0000-0000-000000000000"] : filteredAssetIds);
+  if (filteredAssetIds) logListQuery = logListQuery.in("asset_id", noAssetMatch ? noMatchIds : filteredAssetIds);
   if (planFilter === "none") logListQuery = logListQuery.is("plan_id", null);
   else if (planFilter) logListQuery = logListQuery.eq("plan_id", planFilter);
   if (year) logListQuery = logListQuery.gte("maintenance_date", `${year}-01-01`).lte("maintenance_date", `${year}-12-31`);
-  logListQuery = logListQuery.range((logPage - 1) * LOG_PAGE_SIZE, logPage * LOG_PAGE_SIZE - 1);
+  if (tab === "logs") logListQuery = logListQuery.range((logPage - 1) * LOG_PAGE_SIZE, logPage * LOG_PAGE_SIZE - 1);
 
   const [
     { data: assets },
@@ -111,6 +144,9 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
     { data: settings },
     { data: departments },
     { data: logDates },
+    { count: allPlanCount },
+    { count: overdueCount },
+    { count: upcomingCount },
   ] = await Promise.all([
     canManage ? supabase
       .from("assets")
@@ -135,6 +171,9 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
       .order("sort_order"),
     supabase.from("departments").select("id,name").order("name"),
     supabase.from("maintenance_logs").select("maintenance_date").limit(10000),
+    buildPlanQuery("plans", true),
+    buildPlanQuery("overdue", true),
+    buildPlanQuery("upcoming", true),
   ]);
 
   const logIds = (logs ?? []).map((log) => log.id);
@@ -148,7 +187,6 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
         data: [] as { owner_id: string }[],
       };
 
-  const today = vietnamToday();
   const canDelete = can(access, "maintenance.delete");
   const assetOptions = assets ?? [];
   const settingRows = settings ?? [];
@@ -189,7 +227,11 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
   const groupLabels = new Map(assetGroups.map((item) => [item.value, item.label]));
   const typeLabels = new Map(assetTypes.map((item) => [item.value, item.label]));
   const batchSizes = new Map<string, number>();
+  // Gia hạn cả đợt chỉ áp dụng cho kế hoạch đang chạy và còn cùng hạn.
+  const duePeerKey = (plan: { batch_id: string; next_due_date: string }) => `${plan.batch_id}:${plan.next_due_date}`;
+  const duePeers = new Map<string, number>();
   (allPlans ?? []).forEach((plan) => {
+    if (plan.active) duePeers.set(duePeerKey(plan), (duePeers.get(duePeerKey(plan)) ?? 0) + 1);
     batchSizes.set(plan.batch_id, (batchSizes.get(plan.batch_id) ?? 0) + 1);
   });
   const currentYear = Number(today.slice(0, 4));
@@ -201,15 +243,22 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
     const asset = getRelatedAsset(plan.assets);
     return { id: plan.id, label: `${plan.title}${asset?.asset_code ? ` · ${asset.asset_code}` : ""}${plan.active ? "" : " (tạm dừng)"}` };
   });
-  const pageParams: Record<string, string | undefined> = {
+  const filterParams: Record<string, string | undefined> = {
     q: search || undefined,
     department: department || undefined,
     group: group || undefined,
     type: type || undefined,
     year: year || undefined,
     plan: planFilter || undefined,
-    ppage: planPage > 1 ? String(planPage) : undefined,
-    lpage: logPage > 1 ? String(logPage) : undefined,
+  };
+  const pageParams = { tab: tab === "plans" ? undefined : tab, ...filterParams };
+  // Đổi tab giữ nguyên bộ lọc nhưng quay về trang đầu.
+  const tabHref = (target: MaintenanceTab, keepFilters = true) => {
+    const query = new URLSearchParams();
+    if (target !== "plans") query.set("tab", target);
+    if (keepFilters) Object.entries(filterParams).forEach(([key, value]) => { if (value) query.set(key, value); });
+    const text = query.toString();
+    return `/maintenance${text ? `?${text}` : ""}`;
   };
   const maintenanceMediaCountByLog = new Map<string, number>();
   (maintenanceMedia ?? []).forEach((item) => {
@@ -244,8 +293,20 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
         />
       ) : null}
 
+      <SectionTabs
+        active={tab}
+        label="Mục bảo trì thiết bị"
+        tabs={[
+          { key: "plans", label: "Tất cả kế hoạch", icon: "assets", count: allPlanCount ?? 0, href: tabHref("plans") },
+          { key: "overdue", label: "Quá hạn", icon: "alertCircle", count: overdueCount ?? 0, alert: true, href: tabHref("overdue") },
+          { key: "upcoming", label: "Sắp đến hạn", icon: "timeline", count: upcomingCount ?? 0, href: tabHref("upcoming") },
+          { key: "logs", label: "Nhật ký bảo trì", icon: "maintenance", count: logTotal ?? 0, href: tabHref("logs") },
+        ]}
+      />
+
       <section className="panel maint-filter-panel" aria-label="Bộ lọc bảo trì">
         <InstantFilterForm className="maint-filter">
+          {tab !== "plans" ? <input name="tab" type="hidden" value={tab} /> : null}
           <label className="maint-filter-field maint-filter-search">
             <span>Tên thiết bị</span>
             <span className="search-field">
@@ -295,18 +356,18 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
         </InstantFilterForm>
         {hasFilter ? (
           <div className="maint-filter-summary">
-            <span>Đang lọc: <strong>{planTotal ?? 0}</strong> kế hoạch · <strong>{logTotal ?? 0}</strong> nhật ký</span>
-            <Link className="text-button" href="/maintenance" scroll={false}>Xóa bộ lọc</Link>
+            <span>Đang lọc: <strong>{allPlanCount ?? 0}</strong> kế hoạch · <strong>{logTotal ?? 0}</strong> nhật ký</span>
+            <Link className="text-button" href={tabHref(tab, false)} scroll={false}>Xóa bộ lọc</Link>
           </div>
         ) : null}
       </section>
 
       <section className="module-list-grid">
-        <article className="panel" id="maintenance-plans">
+        {tab !== "logs" ? <article className="panel" id="maintenance-plans">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">SẮP ĐẾN HẠN</p>
-              <h2>Kế hoạch bảo trì</h2>
+              <p className="eyebrow">{planTabText[planTab].eyebrow}</p>
+              <h2>{planTabText[planTab].title}</h2>
             </div>
             <small>{planTotal ?? 0} kế hoạch</small>
           </div>
@@ -342,15 +403,31 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
                       </td>
                       <td>
                         {frequencyLabels[plan.frequency] ?? plan.frequency}
-                        <small className="table-note">
+                        <small className="table-note plan-repeat-note">
                           {plan.repeat_enabled ? "Lặp lại" : "Một lần"}
                         </small>
                       </td>
                       <td className={isOverdue ? "text-danger" : ""}>{formatDate(plan.next_due_date)}</td>
                       <td>
-                        <span className={`status-pill ${plan.active ? "" : "status-muted"}`}>
-                          {plan.active ? (isOverdue ? "Quá hạn" : "Đang theo dõi") : "Tạm dừng"}
-                        </span>
+                        <div className="plan-status-cell">
+                          <span className={`status-pill ${plan.active ? (isOverdue ? "status-danger" : "") : "status-muted"}`}>
+                            {plan.active ? (isOverdue ? "Quá hạn" : "Đang theo dõi") : "Tạm dừng"}
+                          </span>
+                          {canManage && plan.active ? (
+                            <MaintenanceQuickExtend
+                              assetLabel={asset?.asset_code ?? "Thiết bị"}
+                              batchPeers={duePeers.get(duePeerKey(plan)) ?? 1}
+                              frequencyLabel={frequencyLabels[plan.frequency] ?? plan.frequency}
+                              plan={{
+                                id: plan.id,
+                                title: plan.title,
+                                frequency: plan.frequency,
+                                next_due_date: plan.next_due_date,
+                              }}
+                              today={today}
+                            />
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                           <div className="row-actions">
@@ -413,7 +490,7 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
                 {!plans?.length ? (
                   <tr>
                     <td className="empty-cell" colSpan={5}>
-                      {hasFilter ? "Không có kế hoạch nào khớp bộ lọc." : "Chưa có kế hoạch bảo trì."}
+                      {hasFilter ? "Không có kế hoạch nào khớp bộ lọc." : planTabText[planTab].empty}
                     </td>
                   </tr>
                 ) : null}
@@ -430,9 +507,9 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
             params={pageParams}
             total={planTotal ?? 0}
           />
-        </article>
+        </article> : null}
 
-        <article className="panel" id="maintenance-logs">
+        {tab === "logs" ? <article className="panel" id="maintenance-logs">
           <div className="panel-heading">
             <div>
               <p className="eyebrow">LỊCH SỬ</p>
@@ -565,7 +642,7 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
             params={pageParams}
             total={logTotal ?? 0}
           />
-        </article>
+        </article> : null}
       </section>
     </>
   );

@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { ModalTrigger } from "@/components/app-modal";
 import { InteractiveTableRow } from "@/components/interactive-table-row";
+import { ListPagination, parsePage } from "@/components/list-pagination";
 import { MovementForm } from "@/components/movement-form";
 import { PageHeader } from "@/components/page-header";
+import { SectionTabs } from "@/components/section-tabs";
 import { can, requireAccess } from "@/lib/auth";
 import { formatDate, vietnamToday } from "@/lib/format";
 
@@ -17,27 +19,54 @@ function getRelatedAsset(value: RelatedAsset) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-export default async function MovementsPage() {
+const PAGE_SIZE = 20;
+
+type MovementTab = "all" | "month" | "year" | "unapproved";
+
+const tabText: Record<MovementTab, { title: string; empty: string }> = {
+  all: { title: "Tất cả lần luân chuyển", empty: "Chưa có lịch sử luân chuyển." },
+  month: { title: "Luân chuyển trong tháng này", empty: "Tháng này chưa có lần luân chuyển nào." },
+  year: { title: "Luân chuyển trong năm nay", empty: "Năm nay chưa có lần luân chuyển nào." },
+  unapproved: { title: "Chưa ghi người duyệt", empty: "Mọi lần luân chuyển đều đã ghi người duyệt." },
+};
+
+export default async function MovementsPage({ searchParams }: { searchParams: Promise<{ tab?: string; page?: string }> }) {
   const { supabase, access } = await requireAccess();
   const canManage = can(access, "movement.manage");
-  const [{ data: assets }, { data: movements }] = await Promise.all([
+  const params = await searchParams;
+  const tab: MovementTab = params.tab && Object.hasOwn(tabText, params.tab) ? params.tab as MovementTab : "all";
+  const page = parsePage(params.page);
+  const today = vietnamToday();
+
+  const buildQuery = (target: MovementTab, countOnly: boolean) => {
+    let query = supabase
+      .from("inventory_movements")
+      .select(
+        "id, asset_id, movement_date, from_user_name, to_user_name, from_location, to_location, reason, approved_by_name, note, created_at, assets(asset_code, asset_name)",
+        { count: "exact", head: countOnly },
+      )
+      .order("movement_date", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (target === "month") query = query.gte("movement_date", `${today.slice(0, 7)}-01`);
+    if (target === "year") query = query.gte("movement_date", `${today.slice(0, 4)}-01-01`);
+    if (target === "unapproved") query = query.or("approved_by_name.is.null,approved_by_name.eq.");
+    return query;
+  };
+
+  const [{ data: assets }, { data: movements, count: total }, ...counts] = await Promise.all([
     canManage ? supabase
       .from("assets")
       .select("id, asset_code, asset_name, assigned_to_name, location")
       .is("deleted_at", null)
       .order("asset_code")
       .limit(500) : Promise.resolve({ data: [] }),
-    supabase
-      .from("inventory_movements")
-      .select(
-        "id, asset_id, movement_date, from_user_name, to_user_name, from_location, to_location, reason, approved_by_name, note, created_at, assets(asset_code, asset_name)",
-      )
-      .order("movement_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(100),
+    buildQuery(tab, false).range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1),
+    buildQuery("all", true),
+    buildQuery("month", true),
+    buildQuery("year", true),
+    buildQuery("unapproved", true),
   ]);
-
-  const today = vietnamToday();
+  const [allCount, monthCount, yearCount, unapprovedCount] = counts.map((item) => item.count ?? 0);
 
   return (
     <>
@@ -58,13 +87,24 @@ export default async function MovementsPage() {
         ) : null}
       />
 
-      <section className="panel module-table">
+      <SectionTabs
+        active={tab}
+        label="Mục luân chuyển thiết bị"
+        tabs={[
+          { key: "all", label: "Tất cả", icon: "movement", count: allCount, href: "/movements" },
+          { key: "month", label: "Tháng này", icon: "timeline", count: monthCount, href: "/movements?tab=month" },
+          { key: "year", label: "Năm nay", icon: "archive", count: yearCount, href: "/movements?tab=year" },
+          { key: "unapproved", label: "Chưa ghi người duyệt", icon: "alertCircle", count: unapprovedCount, href: "/movements?tab=unapproved" },
+        ]}
+      />
+
+      <section className="panel module-table" id="movement-list">
         <div className="panel-heading">
           <div>
             <p className="eyebrow">LỊCH SỬ</p>
-            <h2>Các lần luân chuyển gần đây</h2>
+            <h2>{tabText[tab].title}</h2>
           </div>
-          <small>{movements?.length ?? 0} bản ghi</small>
+          <small>{total ?? 0} bản ghi</small>
         </div>
         <div className="table-wrap">
           <table>
@@ -137,13 +177,23 @@ export default async function MovementsPage() {
               {!movements?.length ? (
                 <tr>
                   <td className="empty-cell" colSpan={5}>
-                    Chưa có lịch sử luân chuyển.
+                    {tabText[tab].empty}
                   </td>
                 </tr>
               ) : null}
             </tbody>
           </table>
         </div>
+        <ListPagination
+          anchor="movement-list"
+          basePath="/movements"
+          label="lần luân chuyển"
+          page={page}
+          pageParam="page"
+          pageSize={PAGE_SIZE}
+          params={{ tab: tab === "all" ? undefined : tab }}
+          total={total ?? 0}
+        />
       </section>
     </>
   );
