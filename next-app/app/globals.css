@@ -6203,3 +6203,12 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .quick-extend-options label > span { display: grid; gap: 0.1rem; }
 .quick-extend-options small { color: var(--ink-soft); font-weight: 500; }
 .quick-extend-options b { color: var(--ink); white-space: nowrap; }
+
+/* Báo cáo tổng chi phí VPP & DCVS theo quý / năm */
+.sq-cost { display: grid; gap: 0.9rem; }
+.sq-cost-period { flex-wrap: wrap; }
+.sq-cost-period label { align-items: center; color: var(--ink-soft); display: inline-flex; font-size: 0.82rem; font-weight: 700; gap: 0.35rem; }
+.sq-table tr.sq-cost-year td { background: #fef9c3; color: #b42318; font-weight: 700; }
+.sq-cost-note { min-height: 32px; min-width: 260px; padding: 0 0.5rem; width: 100%; }
+.sq-cost-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.sq-cost-actions p { flex: 1 1 280px; margin: 0; }

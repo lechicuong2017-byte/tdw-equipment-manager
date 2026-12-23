@@ -17,6 +17,7 @@ import {
   deleteInvoice,
   deleteProposal,
   findExistingInvoices,
+  saveCostEntries,
   saveInvoiceBatch,
   saveProposal,
   setDepartmentSplit,
@@ -370,6 +371,24 @@ export async function setPurchaseStatusAction(lineId: string, status: string, re
   try {
     await requirePermission("import");
     await setPurchaseStatus(z.string().uuid().parse(lineId), z.enum(["buy", "not_buy", "not_approved"]).parse(status), z.string().max(500).parse(reason ?? ""));
+    revalidatePath("/supplies");
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+const costEntryInput = periodSchema.extend({
+  vpp: z.number().int().min(0).max(1e12).nullable(),
+  dcvs: z.number().int().min(0).max(1e12).nullable(),
+  note: z.string().trim().max(500),
+});
+
+/** Lưu ghi chú và số tiền nhập tay cho báo cáo tổng chi phí. */
+export async function saveCostEntriesAction(input: unknown): Promise<Result> {
+  try {
+    const access = await requirePermission("import");
+    await saveCostEntries(z.array(costEntryInput).min(1).max(40).parse(input), access.user_id);
     revalidatePath("/supplies");
     return { ok: true };
   } catch (error) {

@@ -77,7 +77,7 @@ phiên production, nên không khẳng định tỷ lệ tăng tốc hay đã h�
 | XLSX xe | `vehicles/reports/xlsx/route.ts` |
 | So sánh chi phí hai năm | `vehicles/reports/comparison/route.ts` |
 | VETC | `vehicles/tolls/report/route.ts` |
-| VPP | `supplies/reports/route.ts` |
+| VPP | `supplies/reports/route.ts`, `supplies/quarter-report/route.ts` (chi tiết quý), `supplies/cost-report/route.ts` (tổng chi phí quý / năm: `lib/supply-quarter/cost-report*.ts`, số nhập tay ở bảng `supply_q_cost_entries`) |
 | Viễn thông | `telecom/report/route.ts` |
 | Kết quả khảo sát | `surveys/[id]/export/route.ts` |
 

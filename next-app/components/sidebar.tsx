@@ -56,6 +56,7 @@ const supplyNavItems: ReadonlyArray<{
   { href: "/supplies?section=proposals", label: "Đề xuất theo quý", icon: "assets", permission: "supplies.view", tone: "amber" },
   { href: "/supplies?section=purchases", label: "Mua thực tế", icon: "archive", permission: "supplies.view", tone: "green" },
   { href: "/supplies?section=prices", label: "So sánh giá & báo cáo", icon: "reports", permission: "supplies.view", tone: "violet" },
+  { href: "/supplies?section=costs", label: "Tổng chi phí quý / năm", icon: "value", permission: "supplies.view", tone: "green" },
 ];
 
 export function Sidebar({ access }: { access: AccessProfile }) {

@@ -4,6 +4,7 @@ import "server-only";
 import JSZip from "jszip";
 import { allocate, bestMatch, itemKey, type MatchCandidate } from "@/lib/supply-quarter/matching";
 import { n, readArchive, saveArchive, sql, toPurchaseStatus, transaction, uuid, type PurchaseStatus, type SupplyCategory } from "@/lib/supply-quarter/db";
+import { buildCostReport, type CostEntry, type CostPeriod } from "@/lib/supply-quarter/cost-report";
 import type { ProposalDraft } from "@/lib/supply-quarter/proposal-xlsx";
 import { defaultApproved, sumQty } from "@/lib/supply-quarter/proposal-line";
 import { parseDepartments } from "@/lib/supply-quarter/matching";
@@ -742,6 +743,52 @@ export async function itemSummary(year: number, quarters: number[]): Promise<Ite
     .sort((a, b) => b.spent - a.spent || b.estimated - a.estimated || a.name.localeCompare(b.name, "vi"));
 }
 
+// ---------- Tổng chi phí theo quý / năm ----------
+
+export async function getCostReport(period: CostPeriod) {
+  const [invoices, entries] = await Promise.all([
+    // Loại hàng: theo mặt hàng đã ghép; mua ngoài đề xuất thì theo đề xuất gần nhất có cùng mặt hàng.
+    sql<Record<string, unknown>>(
+      `SELECT t.year, t.quarter,
+              SUM(CASE WHEN t.category = 'VPP' THEN t.total_with_vat ELSE 0 END) AS vpp,
+              SUM(CASE WHEN t.category = 'DCVS' THEN t.total_with_vat ELSE 0 END) AS dcvs,
+              SUM(CASE WHEN t.category IS NULL THEN t.total_with_vat ELSE 0 END) AS unclassified
+       FROM (
+         SELECT il.year, il.quarter, il.total_with_vat, COALESCE(
+           (SELECT p.category FROM supply_q_proposal_lines pl JOIN supply_q_proposals p ON p.id = pl.proposal_id WHERE pl.id = il.proposal_line_id),
+           (SELECT p2.category FROM supply_q_proposal_lines pl2 JOIN supply_q_proposals p2 ON p2.id = pl2.proposal_id
+             WHERE pl2.item_key = il.item_key ORDER BY p2.year DESC, p2.quarter DESC, p2.category LIMIT 1)
+         ) AS category
+         FROM supply_q_invoice_lines il
+         WHERE il.promotional = 0 AND il.year BETWEEN ? AND ?
+       ) t GROUP BY t.year, t.quarter`,
+      [period.from, period.to],
+    ),
+    sql<Record<string, unknown>>(`SELECT * FROM supply_q_cost_entries WHERE year BETWEEN ? AND ?`, [period.from, period.to]),
+  ]);
+  const amount = (value: unknown) => (value === null || value === undefined ? null : n(value));
+  return buildCostReport(
+    period,
+    invoices.map((row) => ({ year: n(row.year), quarter: n(row.quarter), vpp: n(row.vpp), dcvs: n(row.dcvs), unclassified: n(row.unclassified) })),
+    entries.map((row) => ({ year: n(row.year), quarter: n(row.quarter), vpp: amount(row.vpp_amount), dcvs: amount(row.dcvs_amount), note: String(row.note ?? "") })),
+  );
+}
+
+export async function saveCostEntries(entries: CostEntry[], userId: string) {
+  await transaction(async (exec) => {
+    for (const entry of entries) {
+      if (entry.vpp === null && entry.dcvs === null && !entry.note) {
+        await exec(`DELETE FROM supply_q_cost_entries WHERE year = ? AND quarter = ?`, [entry.year, entry.quarter]);
+        continue;
+      }
+      await exec(
+        `INSERT INTO supply_q_cost_entries (year, quarter, vpp_amount, dcvs_amount, note, updated_by) VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE vpp_amount = VALUES(vpp_amount), dcvs_amount = VALUES(dcvs_amount), note = VALUES(note), updated_by = VALUES(updated_by)`,
+        [entry.year, entry.quarter, entry.vpp, entry.dcvs, entry.note || null, userId],
+      );
+    }
+  });
+}
 
 // ---------- Sửa từng dòng sau khi đã lưu ----------
 

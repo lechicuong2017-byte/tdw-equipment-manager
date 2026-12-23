@@ -8,14 +8,17 @@ import { InvoiceImport } from "@/components/supply-quarter/invoice-import";
 import { MatchSelect } from "@/components/supply-quarter/match-select";
 import { PriceCompare } from "@/components/supply-quarter/price-compare";
 import { ItemSummaryTable } from "@/components/supply-quarter/item-summary";
+import { CostReportTable } from "@/components/supply-quarter/cost-report";
 import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
 import { categoryLabels, purchaseStatusLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
+import { parseCostPeriod } from "@/lib/supply-quarter/cost-report";
 import { family, foldText, rankCandidates, similarity } from "@/lib/supply-quarter/matching";
 import { AddInvoiceLine, AddProposalLine, InvoiceHeaderEdit, InvoiceLineActions, ProposalLineActions } from "@/components/supply-quarter/line-editors";
 import { ItemAdjust, type AdjustItem, type AdjustLine } from "@/components/supply-quarter/item-adjust";
 import {
   estimatedPrices,
+  getCostReport,
   itemSummary,
   getInvoices,
   getProposals,
@@ -32,12 +35,13 @@ import { deleteBatchAction, deleteInvoiceAction, deleteProposalAction } from "./
 export const metadata = { title: "VPP & Dụng cụ vệ sinh" };
 export const dynamic = "force-dynamic";
 
-type Section = "overview" | "proposals" | "purchases" | "prices";
+type Section = "overview" | "proposals" | "purchases" | "prices" | "costs";
 const sections: { key: Section; label: string; icon: AppIconName; hint: string; tone: string }[] = [
   { key: "overview", label: "Tổng quan", icon: "dashboard", hint: "Đề xuất, thực mua và tình trạng đủ/thiếu của quý", tone: "blue" },
   { key: "proposals", label: "Đề xuất theo quý", icon: "assets", hint: "Nhập file tổng hợp VPP / DCVS đã duyệt", tone: "amber" },
   { key: "purchases", label: "Mua thực tế", icon: "archive", hint: "Ghi nhận hoá đơn PDF, đối chiếu đủ/thiếu theo bộ phận", tone: "green" },
   { key: "prices", label: "So sánh giá", icon: "reports", hint: "Giá từng mặt hàng theo tháng / quý / năm, xuất báo cáo", tone: "violet" },
+  { key: "costs", label: "Tổng chi phí", icon: "value", hint: "Tổng tiền VPP & DCVS từng quý / năm, xuất báo cáo", tone: "green" },
 ];
 
 const money = (value: number) => Math.round(value).toLocaleString("vi-VN");
@@ -65,6 +69,8 @@ type Params = {
   view?: string;
   page?: string;
   scope?: string;
+  from?: string;
+  to?: string;
 };
 
 export default async function SuppliesPage({ searchParams }: { searchParams: Promise<Params> }) {
@@ -130,6 +136,38 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
       </div>
     </section>
   );
+
+  // ---------- Tổng chi phí theo quý / năm ----------
+  if (section === "costs") {
+    const thisYear = currentQuarter().year;
+    const period = parseCostPeriod(params, thisYear);
+    // Tab khác mang theo ?quarter= của quý đang xem; chỉ lọc quý khi người dùng chọn kỳ trong báo cáo này.
+    if (!params.from) period.quarter = 0;
+    const report = await getCostReport(period);
+    const yearOptions = [...new Set([...Array.from({ length: 8 }, (_, index) => thisYear + 1 - index), period.from, period.to])].sort((a, b) => b - a);
+    return (
+      <>
+        {header}
+        {nav}
+        <section className="panel sq-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">BÁO CÁO TỔNG CHI PHÍ</p><h2>Chi phí VPP & DCVS theo quý / năm</h2></div>
+            <div className="sq-export">
+              <a className="primary-button" href={`/api/supplies/cost-report?from=${period.from}&to=${period.to}${period.quarter ? `&quarter=${period.quarter}` : ""}`}>Xuất Excel</a>
+            </div>
+          </div>
+          <form action="/supplies" className="sq-period-form sq-cost-period">
+            <input name="section" type="hidden" value="costs" />
+            <label>Từ năm <select defaultValue={period.from} name="from">{yearOptions.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>đến năm <select defaultValue={period.to} name="to">{yearOptions.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <select aria-label="Quý" defaultValue={period.quarter || ""} name="quarter"><option value="">Cả 4 quý</option>{[1, 2, 3, 4].map((item) => <option key={item} value={item}>Quý {item}</option>)}</select>
+            <button className="secondary-button" type="submit">Xem</button>
+          </form>
+          <CostReportTable canEdit={canImport} key={`${period.from}-${period.to}-${period.quarter}`} report={report} />
+        </section>
+      </>
+    );
+  }
 
   // ---------- So sánh giá ----------
   if (section === "prices") {

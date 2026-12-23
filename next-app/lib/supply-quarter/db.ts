@@ -121,6 +121,17 @@ const DDL = [
     qty_bought DECIMAL(14,2) NOT NULL DEFAULT 0,
     PRIMARY KEY (proposal_line_id, department)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // Báo cáo tổng chi phí: ghi chú từng quý, và số tiền nhập tay cho quý không có hoá đơn (NULL = theo hoá đơn).
+  `CREATE TABLE IF NOT EXISTS supply_q_cost_entries (
+    year SMALLINT NOT NULL,
+    quarter TINYINT NOT NULL,
+    vpp_amount DECIMAL(18,2) NULL,
+    dcvs_amount DECIMAL(18,2) NULL,
+    note VARCHAR(500) NULL,
+    updated_by VARCHAR(36) NULL,
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (year, quarter)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   // 12/2026: ghi chú lệch giữa tổng bộ phận đề nghị và số TGĐ duyệt.
   `ALTER TABLE supply_q_proposal_lines ADD COLUMN IF NOT EXISTS deviation_note TEXT NULL`,
   `ALTER TABLE supply_q_proposal_allocations ADD COLUMN IF NOT EXISTS qty_requested DECIMAL(14,2) NULL`,
