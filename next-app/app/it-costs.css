@@ -542,3 +542,6 @@
 .it-period-list > div > span:first-child {
   flex: 1;
 }
+.it-fields > label {
+  align-content: start;
+}

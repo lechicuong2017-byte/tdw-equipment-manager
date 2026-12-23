@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppModal } from "@/components/app-modal";
+import { ItProviderField, useItProviders } from "@/components/it-providers";
+import { canonicalProvider } from "@/lib/it-providers";
 import { useActionToast } from "@/components/action-toast";
 import {
   compareItDocument, discardItUpload, prepareItUpload, registerItDocument, saveItEntry,
@@ -69,7 +71,7 @@ export function ItCostImport({ categories, services, periods, renewService, labe
   const [open, setOpen] = useState(false), [items, setItems] = useState<Item[]>([]), [busy, setBusy] = useState(false), [dragging, setDragging] = useState(false);
   const session = useRef(0), controller = useRef<AbortController | null>(null), current = useRef<Item[]>([]), queue = useRef<Promise<void>>(Promise.resolve());
   current.current = items;
-  const router = useRouter(), { showToast } = useActionToast();
+  const router = useRouter(), { showToast } = useActionToast(), providers = useItProviders();
   useEffect(() => () => { controller.current?.abort(); current.current.forEach((i) => URL.revokeObjectURL(i.url)); }, []);
 
   const update = (id: string, patch: Partial<Item>) => setItems((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
@@ -90,7 +92,8 @@ export function ItCostImport({ categories, services, periods, renewService, labe
   };
 
   /** Gán danh mục và nhận ra dịch vụ đã theo dõi từ các năm trước. */
-  function prepare(invoice: ItInvoice): ItInvoice {
+  function prepare(read: ItInvoice): ItInvoice {
+    const invoice = { ...read, provider: canonicalProvider(providers, read.provider, read.issuer_tax_code) };
     const byCode = (code: string) => categories.find((c) => c.code === code && c.active)?.id ?? categories.find((c) => c.code === "other" && c.active)?.id ?? "";
     const recurring = invoice.lines.filter((l) => l.recurring);
     const forced = renewService ? recurring.find((l) => byCode(l.category_code) === renewService.category_id) ?? (invoice.lines.length === 1 ? invoice.lines[0] : undefined) : undefined;
@@ -390,7 +393,7 @@ function InvoiceCard({ item, busy, categories, services, periods, onRemove, onIt
           })}
           {item.expanded ? (
             <div className="it-fields it-line-fields it-invoice-more">
-              <label className="it-span-2">Nhà cung cấp<input value={invoice.provider} maxLength={200} onChange={(e) => onInvoice({ provider: e.target.value })} /></label>
+              <ItProviderField className="it-span-2" value={invoice.provider} onChange={(provider) => onInvoice({ provider })} />
               <label>Mã số thuế<input value={invoice.issuer_tax_code} maxLength={20} onChange={(e) => onInvoice({ issuer_tax_code: e.target.value })} /></label>
               <label>Số hóa đơn<input value={invoice.number} maxLength={150} onChange={(e) => onInvoice({ number: e.target.value })} /></label>
               <label>Ký hiệu<input value={invoice.series} maxLength={50} onChange={(e) => onInvoice({ series: e.target.value })} /></label>

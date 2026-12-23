@@ -6,6 +6,7 @@ import {
   useActionToast,
 } from "@/components/action-toast";
 import { AppModal, ModalTrigger } from "@/components/app-modal";
+import { ItProviderField } from "@/components/it-providers";
 import { useRouter } from "next/navigation";
 import {
   saveItEntity,
@@ -145,14 +146,7 @@ export function ItServiceForm({
               defaultValue={initial?.identifier}
             />
           </label>
-          <label>
-            Nhà cung cấp
-            <input
-              name="provider"
-              maxLength={200}
-              defaultValue={initial?.provider}
-            />
-          </label>
+          <ItProviderField name="provider" value={initial?.provider ?? ""} />
           <label>
             Vị trí / mục đích
             <input
@@ -725,15 +719,7 @@ export function ItEntryForm({
     >
       <fieldset disabled={pending}>
         <div className="it-fields">
-          <label>
-            Nhà cung cấp
-            <input
-              name="provider"
-              required
-              maxLength={200}
-              defaultValue={initial?.provider}
-            />
-          </label>
+          <ItProviderField name="provider" required value={initial?.provider ?? ""} />
           <label>
             Ngày ghi nhận chi phí
             <input

@@ -9,6 +9,7 @@ import { vehicleRpcs } from "@/lib/db/rpc/vehicles";
 import { adminRpcs } from "@/lib/db/rpc/admin";
 import { telecomSurveyRpcs } from "@/lib/db/rpc/telecom-surveys";
 import { itCostRpcs, supplyRpcs } from "@/lib/db/rpc/it-costs";
+import { itProviderRpcs } from "@/lib/db/rpc/it-providers";
 
 const REGISTRY: Record<string, RpcHandler> = {
   ...assetRpcs,
@@ -16,6 +17,7 @@ const REGISTRY: Record<string, RpcHandler> = {
   ...adminRpcs,
   ...telecomSurveyRpcs,
   ...itCostRpcs,
+  ...itProviderRpcs,
   ...supplyRpcs,
 };
 

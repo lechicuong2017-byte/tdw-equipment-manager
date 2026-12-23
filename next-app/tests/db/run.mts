@@ -230,6 +230,35 @@ await test("Chi phí IT: dịch vụ, kỳ hạn và gia hạn từ hóa đơn",
   assert.equal(((await admin.from("it_service_periods").select("id").eq("service_id", service.id)).data as any[]).length, 0);
   assert.equal(await total(), before, "xóa dịch vụ không được làm đổi tổng chi phí");
 });
+await test("Chi phí IT: danh mục nhà cung cấp, đổi tên, gộp, lọc", async () => {
+  const cat = (await admin.from("it_cost_categories").select("id").eq("code", "hosting").single()).data as any;
+  let n = 0;
+  const cost = async (provider: string) => {
+    const r = await admin.rpc("save_it_cost_entry", { target_data: { request_id: `9a9b9c9d-1111-4222-8333-44445555680${n++}`, provider, recognized_on: "2032-01-01", description: "", status: "confirmed", payment_status: "unconfirmed",
+      lines: [{ category_id: cat.id, description: "Thử", quantity: 1, unit_price: 100, amount_before_tax: 100, tax_amount: 0, amount_after_tax: 100 }] } });
+    assert.equal(r.error, null, r.error?.message);
+  };
+  const list = async () => (await admin.rpc("it_provider_list")).data as any[];
+  const find = async (name: string) => (await list()).find((p) => p.name === name);
+  const save = (d: Record<string, unknown>, who = admin) => who.rpc("save_it_provider", { target_data: { id: "", version: 1, tax_code: "", contact: "", note: "", active: true, merge_into: "", ...d } });
+  const total = async (provider: string) => ((await admin.rpc("it_cost_summary", { target_filter: { year: "2032", provider } })).data as any).total;
+  await cost("Công ty Thử"); await cost("CÔNG TY  THỬ"); await cost("Công ty Thu"); await cost("Công ty Thử Hai");
+  assert.equal((await find("Công ty Thử")).entries, 2, "khác hoa/thường, khoảng trắng là một");
+  assert.equal((await find("Công ty Thu")).entries, 1, "khác dấu là hai nhà cung cấp");
+  assert.equal(await total("Công ty Thử"), 200, "bộ lọc khớp đúng tên");
+  assert.match((await save({ name: "X" }, user)).error.message, /IT_FORBIDDEN/);
+  assert.match((await save({ name: "công ty thử" })).error.message, /IT_PROVIDER_EXISTS/);
+  const p = await find("Công ty Thử");
+  assert.match((await admin.rpc("delete_it_provider", { target_id: p.id, target_version: p.version })).error.message, /IT_PROVIDER_USED/);
+  assert.equal((await save({ ...p, name: "Thử", tax_code: "0100000001", merge_into: "" })).error, null);
+  assert.equal(await total("Thử"), 200); assert.equal(await total("Công ty Thử"), 0);
+  assert.match((await save({ ...p, name: "Thử lại" })).error.message, /IT_STALE/);
+  const other = await find("Công ty Thu"), kept = await find("Thử");
+  assert.equal((await save({ ...other, merge_into: kept.id })).error, null);
+  assert.equal(await total("Thử"), 300); assert.equal(await find("Công ty Thu"), undefined);
+  const spare = await save({ name: "Chưa dùng" });
+  assert.equal((await admin.rpc("delete_it_provider", { target_id: spare.data, target_version: 1 })).error, null);
+});
 await test("Kho VPP: không xuất quá tồn", async () => {
   const item = await admin.from("supply_items").insert({ category: "OFFICE_SUPPLY", item_name: "Giấy A4", unit: "Ram" }).select("id").single();
   assert.equal(item.error, null, item.error?.message);

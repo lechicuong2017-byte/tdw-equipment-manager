@@ -15,11 +15,17 @@ Trong **Đổi phân hệ**, khối **Chi phí công nghệ thông tin** nằm s
 
 7. **Xóa** ở dòng dịch vụ (hoặc từng kỳ trong **Thời hạn**) dùng khi nhập nhầm, chỉ hiện với người có quyền xóa. Khoản chi và tệp hóa đơn vẫn giữ và vẫn tính vào báo cáo; muốn bỏ khoản chi thì hủy ở **Chi phí & hóa đơn**.
 
+8. **Danh mục → Nhà cung cấp**: thêm, sửa, gộp tên trùng, ngừng dùng; chỉ xóa được khi chưa có hồ sơ nào dùng. Bộ lọc và các form chọn từ danh sách này. Nhà cung cấp mới trên hóa đơn tự vào danh sách khi lưu; hóa đơn có mã số thuế đã biết thì dùng tên đã đặt.
+
 Lỗi giữ nguyên dữ liệu để thử lại. Đóng popup hủy tác vụ đọc và xóa preview.
 
 ### Tình trạng hiệu lực
 
 Tính tại một nơi, `next-app/lib/it-service-status.ts`, dùng chung cho Tổng quan, bảng dịch vụ, chuông và báo cáo: đã hết hạn, sắp hết hạn, chưa có ngày hạn, còn hiệu lực, ngừng dùng. Mốc nhắc là kỳ có ngày hết hạn muộn nhất.
+
+### Nhà cung cấp
+
+`next-app/lib/db/rpc/it-providers.ts` tự tạo bảng `it_providers` và lấy các nhà cung cấp đã có trong lần dùng đầu, không cần migration. Khoản chi, dịch vụ, chứng từ vẫn lưu tên; đổi tên hoặc gộp thì cập nhật các hồ sơ đó trong một giao dịch. Hai tên chỉ khác hoa/thường hoặc khoảng trắng là một; khác dấu là hai.
 
 ### Đọc hóa đơn điện tử
 

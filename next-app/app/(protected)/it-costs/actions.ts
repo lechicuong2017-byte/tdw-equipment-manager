@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { checkDocxArchive } from "@/lib/it-cost-documents";
+import { itProviderSchema } from "@/lib/it-providers";
 import { can, requireModuleAccess } from "@/lib/auth";
 import {
   itServiceSchema,
@@ -25,6 +26,10 @@ function errorMessage(message: string) {
     return "Dữ liệu hoặc dòng chứng từ đã tồn tại. Hãy đối chiếu và liên kết hồ sơ cũ.";
   if (message.includes("IT_TOTAL_MISMATCH"))
     return "Tổng các dòng vượt tổng chứng từ. Kiểm tra số tiền hoặc ghi lý do chênh lệch.";
+  if (message.includes("IT_PROVIDER_EXISTS"))
+    return "Tên hoặc mã số thuế này đã có trong danh sách. Nếu là một công ty, mở Sửa ở dòng bị trùng rồi chọn gộp.";
+  if (message.includes("IT_PROVIDER_USED"))
+    return "Nhà cung cấp đang được dùng nên không xóa được. Hãy gộp hoặc chuyển sang ngừng sử dụng.";
   if (message.includes("IT_FORBIDDEN"))
     return "Bạn chưa có quyền thực hiện thao tác này.";
   return "Không lưu được dữ liệu. Kiểm tra thông tin, kết nối và thử lại.";
@@ -68,6 +73,26 @@ export async function saveItEntity(
   if (error) return { error: errorMessage(error.message) };
   revalidatePath("/it-costs");
   return { success: "Đã lưu thông tin.", id: data };
+}
+export async function saveItProvider(input: unknown): Promise<ItActionState> {
+  const { access, supabase } = await requireModuleAccess("it_costs");
+  if (!can(access, "it_costs.settings")) return { error: "Bạn chưa có quyền quản lý mục này." };
+  const parsed = itProviderSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message || "Dữ liệu không hợp lệ." };
+  const { error } = await supabase.rpc("save_it_provider", { target_data: parsed.data });
+  if (error) return { error: errorMessage(error.message) };
+  revalidatePath("/it-costs");
+  return { success: parsed.data.merge_into ? "Đã gộp nhà cung cấp." : "Đã lưu nhà cung cấp." };
+}
+export async function deleteItProvider(form: FormData): Promise<ItActionState> {
+  const { access, supabase } = await requireModuleAccess("it_costs");
+  if (!can(access, "it_costs.settings")) return { error: "Bạn chưa có quyền quản lý mục này." };
+  const parsed = z.object({ id: z.uuid(), version: z.coerce.number().int() }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: "Nhà cung cấp không hợp lệ." };
+  const { error } = await supabase.rpc("delete_it_provider", { target_id: parsed.data.id, target_version: parsed.data.version });
+  if (error) return { error: errorMessage(error.message) };
+  revalidatePath("/it-costs");
+  return { success: "Đã xóa nhà cung cấp." };
 }
 export async function deleteItEntity(form: FormData): Promise<ItActionState> {
   const { access, supabase } = await requireModuleAccess("it_costs");

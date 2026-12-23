@@ -12,6 +12,8 @@ import {
 import { ItCostImport } from "@/components/it-cost-import";
 import { ItDocumentImport } from "@/components/it-document-import";
 import { ItServiceTable } from "@/components/it-service-table";
+import { ItProviderPanel, ItProvidersProvider } from "@/components/it-providers";
+import type { ItProvider } from "@/lib/it-providers";
 import { ItReport } from "@/components/it-cost-report";
 import { parseItFilter } from "@/lib/it-costs";
 import { buildItServiceRows, type ItServiceState } from "@/lib/it-service-status";
@@ -85,8 +87,11 @@ export default async function ItCostsPage({
   if (tab === "categories" && !settings)
     return <p className="form-error">Bạn chưa có quyền cấu hình danh mục.</p>;
   await ensureItCategories();
-  const loaded = await loadItServiceData(supabase).catch(() => null);
-  if (!loaded)
+  const [loaded, providerList] = await Promise.all([
+    loadItServiceData(supabase).catch(() => null),
+    supabase.rpc("it_provider_list", {}),
+  ]);
+  if (!loaded || providerList.error)
     return (
       <section className="panel">
         <h2>Chưa tải được phân hệ CNTT</h2>
@@ -94,6 +99,7 @@ export default async function ItCostsPage({
       </section>
     );
   const { categories, services, periods } = loaded;
+  const providers = providerList.data as ItProvider[];
   const rows = buildItServiceRows(services, periods, loaded.extras, today);
   const countOf = (state: ItServiceState) => rows.filter((r) => r.status.state === state).length;
   const due = rows.filter((r) => r.status.state === "expired" || r.status.state === "soon");
@@ -165,7 +171,7 @@ export default async function ItCostsPage({
       .select("id,name,kind,provider,number,issued_on,created_at", {
         count: "exact",
       });
-    if (filter.provider) q = q.ilike("provider", `%${filter.provider}%`);
+    if (filter.provider) q = q.eq("provider", filter.provider);
     if (filter.year)
       q = q
         .gte("issued_on", `${filter.year}-01-01`)
@@ -182,6 +188,7 @@ export default async function ItCostsPage({
   }
   const last = Math.max(1, Math.ceil(count / 20));
   return (
+    <ItProvidersProvider providers={providers}>
     <div className="it-cost-page">
       <PageHeader
         eyebrow="CÔNG NGHỆ THÔNG TIN"
@@ -293,11 +300,13 @@ export default async function ItCostsPage({
           {tab ? (
             <label>
               Nhà cung cấp
-              <input
-                name="provider"
-                defaultValue={filter.provider}
-                maxLength={200}
-              />
+              <select name="provider" defaultValue={filter.provider}>
+                <option value="">Tất cả nhà cung cấp</option>
+                {filter.provider && !providers.some((p) => p.name === filter.provider) ? <option>{filter.provider}</option> : null}
+                {providers.map((p) => (
+                  <option key={p.id}>{p.name}</option>
+                ))}
+              </select>
             </label>
           ) : null}
           {tab !== "documents" ? (
@@ -648,6 +657,7 @@ export default async function ItCostsPage({
           </div>
         </section>
       ) : null}
+      {tab === "categories" && settings ? <ItProviderPanel /> : null}
       {["costs", "documents"].includes(tab) ? (
         <div className="it-pagination">
           <span>
@@ -674,5 +684,6 @@ export default async function ItCostsPage({
         </div>
       ) : null}
     </div>
+    </ItProvidersProvider>
   );
 }

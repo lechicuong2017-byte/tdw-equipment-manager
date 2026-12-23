@@ -2,6 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { clean, hasPermission, raise, tx, visible, type RpcContext, type RpcHandler, type Tx } from "@/lib/db/rpc/helpers";
 import { getPool, query } from "@/lib/db/pool";
+import { ensureItProviders, canonicalName } from "@/lib/db/rpc/it-providers";
+import { providerKey } from "@/lib/it-providers";
 
 const opt = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
 const lockName = (key: unknown) => `tdw_it_${createHash("sha1").update(String(key ?? "")).digest("hex").slice(0, 40)}`;
@@ -29,7 +31,7 @@ async function filteredCosts(ctx: RpcContext, filter: Record<string, unknown> = 
   if (f("month")) { where.push("MONTH(e.recognized_on) = ?"); params.push(Number(f("month"))); }
   if (f("category")) { where.push("l.category_id = ?"); params.push(f("category")); }
   if (f("service")) { where.push("l.service_id = ?"); params.push(f("service")); }
-  if (f("provider")) { where.push("e.provider LIKE ?"); params.push(`%${f("provider")}%`); }
+  if (f("provider")) { where.push("LOWER(TRIM(e.provider)) COLLATE utf8mb4_bin = ?"); params.push(providerKey(f("provider"))); }
   if (f("payment")) { where.push("e.payment_status = ?"); params.push(f("payment")); }
   if (f("q")) { where.push("CONCAT_WS(' ', e.description, l.description, s.name, s.identifier) LIKE ?"); params.push(`%${f("q")}%`); }
   const rows = await query<any>(
@@ -131,6 +133,7 @@ export const itCostRpcs: Record<string, RpcHandler> = {
 
   async register_it_document({ target_data: d }, ctx) {
     if (!ctx.session.userId || !hasPermission(ctx, "it_costs.import")) raise("IT_FORBIDDEN");
+    await ensureItProviders();
     return tx(ctx, (t) => withLock(t, lockName(d.hash), async () => {
       const existing = await t.one<{ id: string }>("SELECT id FROM it_documents WHERE hash = ?", [d.hash]);
       if (existing) return existing.id;
@@ -138,7 +141,7 @@ export const itCostRpcs: Record<string, RpcHandler> = {
       const path = `${ctx.session.userId}/${id}${d.mime === "application/pdf" ? ".pdf" : ".docx"}`;
       if (!(await t.one("SELECT 1 AS x FROM storage_objects WHERE bucket_id = 'it-cost-documents' AND name = ?", [path]))) raise("IT_FILE_MISSING");
       await t.insert("it_documents", {
-        id, kind: d.kind, provider: clean(d.provider), issuer_tax_code: clean(d.issuer_tax_code), number: clean(d.number),
+        id, kind: d.kind, provider: await canonicalName(t, d.provider, clean(d.issuer_tax_code)), issuer_tax_code: clean(d.issuer_tax_code), number: clean(d.number),
         series: clean(d.series).toUpperCase(), issued_on: opt(d.issued_on), reference: clean(d.reference), total_amount: d.total_amount,
         hash: d.hash, storage_path: path, name: d.name, mime: d.mime, size: Number(d.size),
       });
@@ -160,6 +163,7 @@ export const itCostRpcs: Record<string, RpcHandler> = {
   async save_it_entity({ target_kind, target_data: d }, ctx) {
     if (!ctx.session.userId || !hasPermission(ctx, "it_costs.manage")) raise("IT_FORBIDDEN");
     let id = opt(d.id);
+    await ensureItProviders();
     return tx(ctx, async (t) => {
       if (target_kind === "category") {
         if (!hasPermission(ctx, "it_costs.settings")) raise("IT_FORBIDDEN");
@@ -170,7 +174,7 @@ export const itCostRpcs: Record<string, RpcHandler> = {
         }
       } else if (target_kind === "service") {
         const values = {
-          code: clean(d.code), name: clean(d.name), category_id: d.category_id, identifier: d.identifier, provider: d.provider,
+          code: clean(d.code), name: clean(d.name), category_id: d.category_id, identifier: d.identifier, provider: await canonicalName(t, d.provider),
           location: d.location, note: d.note, status: d.status,
         };
         if (id) {
@@ -237,6 +241,7 @@ export const itCostRpcs: Record<string, RpcHandler> = {
     if (!Array.isArray(lines) || lines.length < 1 || lines.length > 200) raise("IT_INVALID_LINES");
     if (d.status === "cancelled" && !hasPermission(ctx, "it_costs.delete")) raise("IT_FORBIDDEN");
     const docId = opt(d.document_id);
+    await ensureItProviders();
     return tx(ctx, async (t) => {
       let sourceTotal: number | null = null;
       if (docId) {
@@ -248,8 +253,9 @@ export const itCostRpcs: Record<string, RpcHandler> = {
       return withLock(t, lockName(d.request_id), async () => {
         let id = opt(d.id);
         const paidOn = d.payment_status === "paid" ? opt(d.paid_on) : null;
+        const provider = await canonicalName(t, d.provider);
         const header = {
-          provider: clean(d.provider), recognized_on: d.recognized_on, description: d.description, status: d.status,
+          provider, recognized_on: d.recognized_on, description: d.description, status: d.status,
           payment_status: d.payment_status, paid_on: paidOn, discrepancy_reason: d.discrepancy_reason ?? "",
         };
         if (!id) {
@@ -280,13 +286,13 @@ export const itCostRpcs: Record<string, RpcHandler> = {
               // Trùng hẳn tên, danh mục, định danh và nhà cung cấp thì là dịch vụ cũ, không tạo thêm bản sao.
               const known = await t.one<{ id: string }>(
                 "SELECT id FROM it_services WHERE category_id = ? AND name = ? AND identifier = ? AND provider = ? AND status = 'active' LIMIT 1",
-                [item.category_id, clean(item.new_service_name), clean(item.new_identifier), clean(d.provider)],
+                [item.category_id, clean(item.new_service_name), clean(item.new_identifier), provider],
               );
               s = known?.id ?? crypto.randomUUID();
               created.set(nameKey, s);
               if (!known) await t.insert("it_services", {
                 id: s, code: `IT-${s.slice(0, 18)}`, name: clean(item.new_service_name), category_id: item.category_id,
-                identifier: clean(item.new_identifier), provider: clean(d.provider),
+                identifier: clean(item.new_identifier), provider,
               });
             }
             if (opt(item.starts_on) || opt(item.expires_on)) {

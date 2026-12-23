@@ -1,6 +1,8 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { ItProviderField, useItProviders } from "@/components/it-providers";
+import { canonicalProvider } from "@/lib/it-providers";
 import { AppModal } from "@/components/app-modal";
 import {
   ActionSuccessContext,
@@ -72,7 +74,8 @@ export function ItDocumentImport({
     }[]
   >([]);
   const router = useRouter(),
-    { showToast } = useActionToast();
+    { showToast } = useActionToast(),
+    providers = useItProviders();
   useEffect(() => {
     if (!file) {
       setUrl("");
@@ -123,6 +126,7 @@ export function ItDocumentImport({
       );
       if (request !== revision.current) return;
       const d = draftItDocument(s);
+      d.provider = canonicalProvider(providers, d.provider, d.issuer_tax_code);
       const h = Array.from(
         new Uint8Array(
           await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
@@ -367,14 +371,7 @@ export function ItDocumentImport({
                     </p>
                   ))}
                   <div className="it-fields">
-                    <label>
-                      Nhà cung cấp
-                      <input
-                        value={draft.provider}
-                        maxLength={200}
-                        onChange={(e) => patch({ provider: e.target.value })}
-                      />
-                    </label>
+                    <ItProviderField value={draft.provider} onChange={(provider) => patch({ provider })} />
                     <label>
                       MST nhà cung cấp
                       <input
