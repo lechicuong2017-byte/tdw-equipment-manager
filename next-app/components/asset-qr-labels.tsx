@@ -121,7 +121,7 @@ export function AssetQrLabels({ assets }: { assets: AssetQrData[] }) {
     printWindow.document.write("<!doctype html><title>Đang tạo tem QR…</title><p>Đang chuẩn bị tem QR thiết bị TDW…</p>");
     try {
       const origin = window.location.origin;
-      const logoUrl = new URL("/tdw-logo.webp", origin).toString();
+      const logoUrl = new URL("/tdw-brand-logo.webp", origin).toString();
       const qrImages = await Promise.all(selectedAssets.map((asset) => (
         QRCode.toDataURL(assetQrUrl(origin, asset.id), qrOptions)
       )));

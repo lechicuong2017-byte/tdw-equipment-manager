@@ -35,7 +35,7 @@ export function ItServiceTable({ rows, categories, services, periods, manage, im
 }) {
   if (!rows.length) return <p className="muted">Chưa có dịch vụ phù hợp.</p>;
   return (
-    <div className="table-wrap">
+    <div className="table-wrap it-service-table">
       <table>
         <thead>
           <tr><th>Dịch vụ</th><th>Thời hạn</th><th>Tình trạng</th><th>Lần chi gần nhất</th><th>Thao tác</th></tr>
@@ -49,12 +49,12 @@ export function ItServiceTable({ rows, categories, services, periods, manage, im
                   <strong>{service.name}</strong>
                   <small>{[categories.find((c) => c.id === service.category_id)?.name, service.provider].filter(Boolean).join(" · ")}</small>
                 </td>
-                <td>{shown ? <>{formatDate(shown.starts_on)} → <strong>{formatDate(shown.expires_on)}</strong></> : "—"}</td>
-                <td>
+                <td data-label="Thời hạn">{shown ? <>{formatDate(shown.starts_on)} → <strong>{formatDate(shown.expires_on)}</strong></> : "—"}</td>
+                <td className="it-service-status">
                   <span className={`status-pill ${status.className}`}>{status.label}</span>
                   {due ? <small>{renewalAction(extra?.contract)}</small> : null}
                 </td>
-                <td>
+                <td data-label="Lần chi gần nhất">
                   {extra ? formatMoney(extra.last_amount) : "—"}
                   {extra ? (
                     <small>
@@ -63,7 +63,7 @@ export function ItServiceTable({ rows, categories, services, periods, manage, im
                     </small>
                   ) : null}
                 </td>
-                <td>
+                <td className="it-service-actions">
                   <div className="it-row-actions">
                     {manage && importable && due ? (
                       <ItCostImport categories={categories} services={services} periods={periods} renewService={service} label="Nhập hóa đơn gia hạn" className="text-button" />

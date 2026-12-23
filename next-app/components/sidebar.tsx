@@ -111,6 +111,8 @@ export function Sidebar({ access }: { access: AccessProfile }) {
     { href: "/surveys/new", label: "Tạo khảo sát", icon: "assets" as const, permission: "surveys.manage", tone: "cyan" },
   ];
   const navItems = isItModule ? itNavItems : isSurveyModule ? surveyNavItems : isTelecomModule ? telecomNavItems : isVehicleModule ? vehicleNavItems : isSupplyModule ? supplyNavItems : equipmentNavItems;
+  // Trang chủ của phân hệ đang mở; trang tài khoản không thuộc phân hệ nào nên về trang chọn phân hệ.
+  const homeHref = isAccountArea ? "/modules" : isAdminArea ? "/admin/users" : isItModule ? "/it-costs" : isSurveyModule ? "/surveys" : isTelecomModule ? "/telecom" : isVehicleModule ? "/vehicles" : isSupplyModule ? "/supplies" : "/dashboard";
   const visibleNavItems = navItems.filter((item) => can(access, item.permission));
   const current = activeHref([...visibleNavItems, ...adminNavItems].map((item) => item.href), pathname, search);
   const initials = (access.full_name || access.email)
@@ -123,14 +125,23 @@ export function Sidebar({ access }: { access: AccessProfile }) {
   return (
     <aside className={`sidebar ${open ? "is-open" : ""}`} ref={rootRef}>
       <div className="sidebar-brand">
-        <Image
-          alt="TDW — Better Service For Life"
-          className="sidebar-logo"
-          height={46}
-          priority
-          src="/tdw-logo.webp"
-          width={126}
-        />
+        <Link
+          aria-label={homeHref === "/modules" ? "Về trang chọn phân hệ" : "Về trang chủ phân hệ"}
+          className="sidebar-home-link"
+          href={homeHref}
+          onClick={() => setOpen(false)}
+          title={homeHref === "/modules" ? "Về trang chọn phân hệ" : "Về trang chủ phân hệ"}
+        >
+          <Image
+            alt="TDW — Better Service For Life"
+            className="sidebar-logo"
+            height={49}
+            priority
+            unoptimized
+            src="/tdw-brand-logo.webp"
+            width={126}
+          />
+        </Link>
         <small>{isItModule ? "IT Cost Manager" : isAdminArea ? "System Administration" : isAccountArea ? "Account Settings" : isSurveyModule ? "Survey Manager" : isTelecomModule ? "Telecom Manager" : isVehicleModule ? "Vehicle Manager" : isSupplyModule ? "Supply Manager" : "Equipment Manager"}</small>
       </div>
 

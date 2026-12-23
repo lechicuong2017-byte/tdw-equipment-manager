@@ -545,3 +545,61 @@
 .it-fields > label {
   align-content: start;
 }
+
+/* Điện thoại: mỗi dịch vụ là một thẻ, tình trạng nằm cạnh tên nên không phải kéo ngang */
+@media (max-width: 760px) {
+  .it-service-table table,
+  .it-service-table tbody {
+    display: block;
+    min-width: 0;
+  }
+  .it-service-table thead {
+    display: none;
+  }
+  .it-service-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.6rem 0.75rem;
+    padding: 1rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .it-service-table tr:first-child {
+    padding-top: 0.25rem;
+  }
+  .it-service-table tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .it-service-table td {
+    padding: 0;
+    border: 0;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+  .it-service-table tr:hover td {
+    background: none;
+  }
+  .it-service-table td:not(:first-child):not(.it-service-status) {
+    grid-column: 1 / -1;
+  }
+  .it-service-table .it-service-status {
+    grid-area: 1 / 2;
+    max-width: 9.5rem;
+    text-align: right;
+  }
+  .it-service-table td[data-label] {
+    display: block;
+    padding-left: 6.6rem;
+    position: relative;
+  }
+  .it-service-table td[data-label]::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    color: #687b90;
+    font-size: 0.8rem;
+  }
+  .it-service-table td[data-label] small {
+    margin-top: 0.15rem;
+  }
+}

@@ -87,7 +87,7 @@ export function AssetQrCard({ asset }: { asset: AssetQrData }) {
     }
     printWindow.opener = null;
     try {
-      const logoUrl = new URL("/tdw-logo.webp", window.location.origin).toString();
+      const logoUrl = new URL("/tdw-brand-logo.webp", window.location.origin).toString();
       printWindow.document.open();
       printWindow.document.write(singleLabelDocument(asset, qrDataUrl, logoUrl));
       printWindow.document.close();
