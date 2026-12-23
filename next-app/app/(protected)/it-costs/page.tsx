@@ -5,31 +5,38 @@ import { AppIcon } from "@/components/app-icon";
 import { ModalTrigger } from "@/components/app-modal";
 import {
   ItServiceForm,
-  ItPeriodForm,
   ItCategoryForm,
   ItManualEntry,
   ItEntryEdit,
 } from "@/components/it-cost-forms";
 import { ItCostImport } from "@/components/it-cost-import";
+import { ItDocumentImport } from "@/components/it-document-import";
+import { ItServiceTable } from "@/components/it-service-table";
 import { ItReport } from "@/components/it-cost-report";
-import {
-  parseItFilter,
-  type ItCategory,
-  type ItService,
-  type ItPeriod,
-} from "@/lib/it-costs";
+import { parseItFilter } from "@/lib/it-costs";
+import { buildItServiceRows, type ItServiceState } from "@/lib/it-service-status";
+import { loadItServiceData } from "@/lib/it-service-data";
+import { ensureItCategories } from "@/lib/db/rpc/it-costs";
 import { formatDate, formatMoney, vietnamToday } from "@/lib/format";
-import { periodDueTone } from "@/lib/vehicle-due-status";
 
 export const metadata = { title: "Chi phí công nghệ thông tin" };
 const tabs = [
   ["overview", "Tổng quan"],
   ["services", "Dịch vụ & gia hạn"],
-  ["costs", "Chi phí"],
-  ["documents", "Chứng từ"],
+  ["costs", "Chi phí & hóa đơn"],
   ["reports", "Báo cáo"],
   ["categories", "Danh mục"],
+  // Mở từ mục Chi phí & hóa đơn, không hiện thành tab riêng.
+  ["documents", "Hồ sơ chứng từ"],
 ] as const;
+const serviceStates: [ItServiceState | "", string][] = [
+  ["", "Tất cả"],
+  ["expired", "Đã hết hạn"],
+  ["soon", "Sắp hết hạn"],
+  ["nodate", "Chưa có ngày hạn"],
+  ["active", "Còn hiệu lực"],
+  ["stopped", "Ngừng dùng"],
+];
 type CostRow = {
   line_id: string;
   entry_id: string;
@@ -39,6 +46,7 @@ type CostRow = {
   paid_on: string | null;
   category_name: string;
   service_name: string | null;
+  document_id: string | null;
   description: string;
   amount_after_tax: number;
 };
@@ -68,78 +76,33 @@ export default async function ItCostsPage({
       ...params,
       year:
         params.year ??
-        (["services", "documents"].includes(tab) ? "" : today.slice(0, 4)),
-    }),
-    history = params.history === "1";
+        (tab === "documents" ? "" : today.slice(0, 4)),
+    });
   const manage = can(access, "it_costs.manage"),
     importable = can(access, "it_costs.import"),
     settings = can(access, "it_costs.settings"),
     exportable = can(access, "reports.it_costs.export");
   if (tab === "categories" && !settings)
     return <p className="form-error">Bạn chưa có quyền cấu hình danh mục.</p>;
-  const [cats, svcs, periodRefs] = await Promise.all([
-    supabase
-      .from("it_cost_categories")
-      .select("*", { count: "exact" })
-      .order("sort_order")
-      .order("id")
-      .limit(1000),
-    supabase
-      .from("it_services")
-      .select("*", { count: "exact" })
-      .order("name")
-      .order("id")
-      .limit(1000),
-    supabase
-      .from("it_service_periods")
-      .select("*", { count: "exact" })
-      .order("expires_on", { ascending: false })
-      .order("id")
-      .range(0, 499),
-  ]);
-  if (cats.error || svcs.error || periodRefs.error)
+  await ensureItCategories();
+  const loaded = await loadItServiceData(supabase).catch(() => null);
+  if (!loaded)
     return (
       <section className="panel">
         <h2>Chưa tải được phân hệ CNTT</h2>
-        <p className="muted">
-          Kiểm tra kết nối và migration cho phân hệ mới, rồi tải lại trang.
-        </p>
+        <p className="muted">Kiểm tra kết nối cơ sở dữ liệu rồi tải lại trang.</p>
       </section>
     );
-  if (
-    (cats.count || 0) > 1000 ||
-    (svcs.count || 0) > 1000 ||
-    (periodRefs.count || 0) > 2000
-  )
-    return (
-      <p className="form-error">
-        Dữ liệu tham chiếu vượt giới hạn hiện tại. Cần mở rộng bộ chọn dịch vụ
-        trước khi tiếp tục để tránh thiếu dữ liệu.
-      </p>
-    );
-  for (let offset = 500; offset < (periodRefs.count || 0); offset += 500) {
-    const r = await supabase
-      .from("it_service_periods")
-      .select("*")
-      .order("expires_on", { ascending: false })
-      .order("id")
-      .range(offset, offset + 499);
-    if (r.error)
-      return (
-        <p className="form-error">Không đọc đủ các kỳ dịch vụ. Hãy tải lại.</p>
-      );
-    periodRefs.data.push(...r.data);
-  }
-  const categories = cats.data as ItCategory[],
-    services = svcs.data as ItService[],
-    periods = periodRefs.data as ItPeriod[];
-  const label = (id: string) => services.find((s) => s.id === id)?.name || "—";
+  const { categories, services, periods } = loaded;
+  const rows = buildItServiceRows(services, periods, loaded.extras, today);
+  const countOf = (state: ItServiceState) => rows.filter((r) => r.status.state === state).length;
+  const due = rows.filter((r) => r.status.state === "expired" || r.status.state === "soon");
+  const state = serviceStates.some(([k]) => k && k === params.state) ? String(params.state) : "";
   const href = (patch: Record<string, string>) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries({
       ...filter,
       tab,
-      history: history ? "1" : "",
       ...patch,
     }))
       if (v) q.set(k, String(v));
@@ -147,7 +110,8 @@ export default async function ItCostsPage({
   };
   const pageStart = (filter.page - 1) * 20;
   let summary: Summary = { total: 0, unpaid: 0, count: 0, groups: [] },
-    costRows: CostRow[] = [];
+    costRows: CostRow[] = [],
+    previousTotal: number | null = null;
   let docs: {
     id: string;
     name: string;
@@ -159,7 +123,6 @@ export default async function ItCostsPage({
   }[] = [];
   let count = 0;
   let pageError = "";
-  let periodRows: ItPeriod[] = [];
   let drafts: {
     id: string;
     provider: string;
@@ -170,6 +133,10 @@ export default async function ItCostsPage({
     const r = await supabase.rpc("it_cost_summary", { target_filter: filter });
     if (r.error) pageError = "Không tải được tổng chi phí.";
     else summary = r.data as Summary;
+    if (tab === "overview" && filter.year) {
+      const before = await supabase.rpc("it_cost_summary", { target_filter: { year: String(Number(filter.year) - 1) } });
+      if (!before.error) previousTotal = (before.data as Summary).total;
+    }
     if (tab === "costs") {
       const [r, d] = await Promise.all([
         supabase
@@ -190,26 +157,6 @@ export default async function ItCostsPage({
         drafts = d.data;
       }
       count = summary.count;
-    }
-  }
-  if (tab === "services") {
-    let q = supabase.from("it_service_periods").select("*", { count: "exact" });
-    q = history
-      ? q.or(`expires_on.lt.${today},status.neq.active`)
-      : q.gte("expires_on", today).eq("status", "active");
-    if (filter.service) q = q.eq("service_id", filter.service);
-    if (filter.year)
-      q = q
-        .gte("starts_on", `${filter.year}-01-01`)
-        .lt("starts_on", `${Number(filter.year) + 1}-01-01`);
-    const r = await q
-      .order("expires_on", { ascending: !history })
-      .order("id")
-      .range(pageStart, pageStart + 19);
-    if (r.error) pageError = "Không tải được các kỳ sử dụng.";
-    else {
-      periodRows = r.data as ItPeriod[];
-      count = r.count || 0;
     }
   }
   if (tab === "documents") {
@@ -234,32 +181,15 @@ export default async function ItCostsPage({
     }
   }
   const last = Math.max(1, Math.ceil(count / 20));
-  const due = periods
-    .filter(
-      (p) =>
-        p.status === "active" &&
-        p.starts_on <= today &&
-        Math.round((Date.parse(p.expires_on) - Date.parse(today)) / 86400000) <=
-          p.remind_days &&
-        !periods.some(
-          (n) =>
-            n.service_id === p.service_id &&
-            n.status === "active" &&
-            n.starts_on <= today &&
-            n.expires_on >= today &&
-            n.expires_on > p.expires_on,
-        ),
-    )
-    .sort((a, b) => a.expires_on.localeCompare(b.expires_on));
   return (
     <div className="it-cost-page">
       <PageHeader
         eyebrow="CÔNG NGHỆ THÔNG TIN"
         title="Chi phí công nghệ thông tin"
-        description="Quản lý dịch vụ, chứng từ, kỳ gia hạn và chi phí theo năm."
+        description="Thả hóa đơn PDF vào để ghi nhận chi phí, theo dõi ngày hết hạn và nhắc gia hạn từng dịch vụ."
         actions={
           <>
-            {importable ? (
+            {importable && manage ? (
               <ItCostImport
                 categories={categories}
                 services={services}
@@ -278,16 +208,12 @@ export default async function ItCostsPage({
       />
       <nav className="it-tabs" aria-label="Các mục chi phí CNTT">
         {tabs
-          .filter((t) => t[0] !== "categories" || settings)
+          .filter((t) => t[0] !== "documents" && (t[0] !== "categories" || settings))
           .map(([key, title]) => (
             <Link
               key={key}
-              href={href({
-                tab: key,
-                page: "1",
-                ...(key === "services" ? { year: "" } : {}),
-              })}
-              aria-current={tab === key ? "page" : undefined}
+              href={`/it-costs?tab=${key}`}
+              aria-current={tab === key || (key === "costs" && tab === "documents") ? "page" : undefined}
             >
               <AppIcon
                 name={
@@ -306,18 +232,15 @@ export default async function ItCostsPage({
             </Link>
           ))}
       </nav>
-      {["overview", "costs", "reports", "services", "documents"].includes(
-        tab,
-      ) ? (
+      {["costs", "reports", "documents"].includes(tab) ? (
         <form
           key={`${tab}:${JSON.stringify(filter)}`}
           className="panel it-filter"
           method="get"
         >
           <input type="hidden" name="tab" value={tab} />
-          {history ? <input type="hidden" name="history" value="1" /> : null}
           <label>
-            Năm{tab === "services" ? " bắt đầu kỳ" : ""}
+            Năm
             <select name="year" defaultValue={filter.year}>
               <option value="">Tất cả năm</option>
               {Array.from(
@@ -328,7 +251,7 @@ export default async function ItCostsPage({
               ))}
             </select>
           </label>
-          {tab !== "services" && tab !== "documents" ? (
+          {tab !== "documents" ? (
             <>
               <label>
                 Tháng
@@ -367,7 +290,7 @@ export default async function ItCostsPage({
               </select>
             </label>
           ) : null}
-          {tab !== "services" ? (
+          {tab ? (
             <label>
               Nhà cung cấp
               <input
@@ -377,7 +300,7 @@ export default async function ItCostsPage({
               />
             </label>
           ) : null}
-          {tab !== "services" && tab !== "documents" ? (
+          {tab !== "documents" ? (
             <>
               <label>
                 Thanh toán
@@ -409,68 +332,69 @@ export default async function ItCostsPage({
       ) : null}
       {tab === "overview" ? (
         <>
+          {!services.length && !summary.count ? (
+            <section className="panel">
+              <h2>Bắt đầu từ các hóa đơn của năm nay</h2>
+              <p className="muted">
+                Bấm “Nhập hóa đơn PDF” rồi chọn tất cả hóa đơn cùng lúc. Hệ thống đọc nhà cung cấp, số tiền và thời hạn;
+                dịch vụ nào hóa đơn không ghi ngày bắt đầu thì bạn chọn ngày.
+              </p>
+            </section>
+          ) : null}
           <div className="it-metrics">
             <section className="panel">
               <AppIcon name="value" />
-              <p>Chi phí {filter.year || "tất cả năm"}</p>
+              <form className="it-year-form" method="get">
+                <label htmlFor="it-year">Chi phí năm</label>
+                <select id="it-year" name="year" defaultValue={filter.year}>
+                  {Array.from({ length: 10 }, (_, i) => String(Number(today.slice(0, 4)) + 1 - i)).map((y) => (
+                    <option key={y}>{y}</option>
+                  ))}
+                </select>
+                <button className="text-button">Xem</button>
+              </form>
               <strong>{formatMoney(summary.total)}</strong>
-              <small>Khoản chi đã xác nhận · theo bộ lọc</small>
-            </section>
-            <section className="panel">
-              <AppIcon name="reports" />
-              <p>Chưa xác nhận thanh toán</p>
-              <strong>{formatMoney(summary.unpaid)}</strong>
-              <small>Gồm chưa thanh toán và chưa xác nhận</small>
+              <small>
+                {previousTotal ? `Năm ${Number(filter.year) - 1}: ${formatMoney(previousTotal)} · ` : ""}Đã gồm VAT
+              </small>
             </section>
             <section className="panel">
               <AppIcon name="timeline" />
-              <p>Cần theo dõi</p>
+              <p>Cần gia hạn / ký lại</p>
               <strong>{due.length}</strong>
-              <small>Kỳ hạn đến hạn nhắc · theo ngày hiện tại</small>
+              <small>{countOf("expired")} đã hết hạn · {countOf("soon")} sắp hết hạn</small>
+            </section>
+            <section className="panel">
+              <AppIcon name="server" />
+              <p>Chưa có ngày hạn</p>
+              <strong>{countOf("nodate")}</strong>
+              <small>
+                {countOf("nodate") ? <Link href="/it-costs?tab=services&state=nodate">Bổ sung để được nhắc →</Link> : "Tất cả dịch vụ đều đã có ngày hạn"}
+              </small>
             </section>
           </div>
           <section className="panel">
             <div className="section-heading">
-              <h2>Dịch vụ cần theo dõi</h2>
-              <Link href="/it-costs?tab=services&year=">Xem kỳ hạn →</Link>
+              <h2>Cần gia hạn / ký lại hợp đồng</h2>
+              <Link href="/it-costs?tab=services">Xem tất cả dịch vụ →</Link>
             </div>
-            <div className="it-due-grid">
-              {due.slice(0, 20).map((p) => {
-                const t = periodDueTone(p.starts_on, p.expires_on, today);
-                return (
-                  <div className="it-due-card" key={p.id}>
-                    <AppIcon name="server" />
-                    <div>
-                      <strong>{label(p.service_id)}</strong>
-                      <small>Hết hạn {formatDate(p.expires_on)}</small>
-                    </div>
-                    <span className={`status-pill ${t.className}`}>
-                      {t.label}
-                    </span>
-                    {manage ? (
-                      <ModalTrigger
-                        title="Gia hạn dịch vụ"
-                        triggerLabel="Gia hạn"
-                        triggerClassName="text-button"
-                      >
-                        <ItPeriodForm services={services} renew={p} />
-                      </ModalTrigger>
-                    ) : null}
-                  </div>
-                );
-              })}
-              {!due.length ? (
-                <p className="muted">Chưa có dịch vụ đến hạn nhắc.</p>
-              ) : null}
-            </div>
+            {due.length ? (
+              <ItServiceTable rows={due} categories={categories} services={services} periods={periods} manage={manage} importable={importable} />
+            ) : (
+              <p className="muted">Chưa có dịch vụ nào đến hạn nhắc.</p>
+            )}
           </section>
           <section className="panel">
-            <h2>Chi phí theo danh mục</h2>
+            <div className="section-heading">
+              <h2>Chi phí theo danh mục</h2>
+            </div>
+            {!summary.count ? <p className="muted">Chưa có khoản chi trong năm {filter.year}.</p> : null}
             <div className="it-category-totals">
               {categories.map((c) => {
                 const total = summary.groups
                   .filter((g) => g.category_id === c.id)
                   .reduce((s, g) => s + Number(g.amount), 0);
+                if (!total) return null;
                 return (
                   <Link
                     href={href({ tab: "costs", category: c.id, page: "1" })}
@@ -486,173 +410,40 @@ export default async function ItCostsPage({
         </>
       ) : null}
       {tab === "services" ? (
-        <>
-          <section className="panel">
-            <div className="section-heading">
-              <h2>Dịch vụ đang quản lý</h2>
-              {manage ? (
-                <ModalTrigger
-                  title="Thêm dịch vụ CNTT"
-                  triggerLabel="+ Dịch vụ"
-                >
-                  <ItServiceForm categories={categories} />
-                </ModalTrigger>
-              ) : null}
-            </div>
-            <div className="it-service-grid">
-              {services
-                .slice(
-                  (Number(params.servicePage) || 1) * 20 - 20,
-                  (Number(params.servicePage) || 1) * 20,
-                )
-                .map((s) => (
-                  <section className="it-service-card" key={s.id}>
-                    <strong>{s.name}</strong>
-                    <small>
-                      {s.identifier || s.code} ·{" "}
-                      {s.provider || "Chưa có nhà cung cấp"}
-                    </small>
-                    <span
-                      className={`status-pill ${s.status === "active" ? "status-pill--active" : "status-pill--inactive"}`}
-                    >
-                      {s.status === "active"
-                        ? "Đang sử dụng"
-                        : s.status === "paused"
-                          ? "Tạm ngừng"
-                          : "Lưu trữ"}
-                    </span>
-                    {manage ? (
-                      <ModalTrigger
-                        title="Sửa dịch vụ CNTT"
-                        triggerLabel="Sửa dịch vụ"
-                        triggerClassName="text-button"
-                      >
-                        <ItServiceForm categories={categories} initial={s} />
-                      </ModalTrigger>
-                    ) : null}
-                  </section>
-                ))}
-            </div>
-            {services.length > 20 ? (
-              <div className="it-toolbar">
-                {Array.from(
-                  { length: Math.ceil(services.length / 20) },
-                  (_, i) => (
-                    <Link
-                      className="secondary-button"
-                      href={href({ servicePage: String(i + 1) })}
-                      key={i}
-                    >
-                      {i + 1}
-                    </Link>
-                  ),
-                )}
-              </div>
+        <section className="panel">
+          <div className="section-heading">
+            <h2>Dịch vụ và ngày hết hạn</h2>
+            {manage ? (
+              <ModalTrigger title="Thêm dịch vụ CNTT" triggerLabel="+ Dịch vụ" triggerClassName="secondary-button">
+                <ItServiceForm categories={categories} />
+              </ModalTrigger>
             ) : null}
-          </section>
-          <section className="panel">
-            <div className="section-heading">
-              <h2>
-                {history ? "Lịch sử kỳ sử dụng" : "Kỳ hiện hành và sắp tới"}
-              </h2>
-              {manage ? (
-                <ModalTrigger
-                  title="Ghi nhận kỳ dịch vụ"
-                  triggerLabel="+ Kỳ sử dụng"
-                >
-                  <ItPeriodForm services={services} />
-                </ModalTrigger>
-              ) : null}
-            </div>
-            <div className="it-toolbar">
-              <Link
-                className={!history ? "primary-button" : "secondary-button"}
-                href={href({ history: "", page: "1" })}
-              >
-                Hiện hành
+          </div>
+          <nav className="it-chips" aria-label="Lọc theo tình trạng">
+            {serviceStates.map(([key, title]) => (
+              <Link key={key} href={`/it-costs?tab=services${key ? `&state=${key}` : ""}`} aria-current={state === key}>
+                {title} ({key ? countOf(key) : rows.length})
               </Link>
-              <Link
-                className={history ? "primary-button" : "secondary-button"}
-                href={href({ history: "1", page: "1" })}
-              >
-                Lịch sử
-              </Link>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Dịch vụ</th>
-                    <th>Bắt đầu</th>
-                    <th>Hết hạn</th>
-                    <th>Tình trạng</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {periodRows.map((p) => {
-                    const t = periodDueTone(p.starts_on, p.expires_on, today);
-                    return (
-                      <tr key={p.id}>
-                        <td>
-                          <strong>{label(p.service_id)}</strong>
-                          <small>{p.note}</small>
-                        </td>
-                        <td>{formatDate(p.starts_on)}</td>
-                        <td>{formatDate(p.expires_on)}</td>
-                        <td>
-                          <span
-                            className={`status-pill ${p.status === "active" ? t.className : "status-pill--inactive"}`}
-                          >
-                            {p.status === "active"
-                              ? t.label
-                              : p.status === "superseded"
-                                ? "Đã thay thế"
-                                : "Đã hủy"}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="it-row-actions">
-                            {manage ? (
-                              <>
-                                <ModalTrigger
-                                  title="Gia hạn dịch vụ"
-                                  triggerLabel="Gia hạn"
-                                  triggerClassName="text-button"
-                                >
-                                  <ItPeriodForm services={services} renew={p} />
-                                </ModalTrigger>
-                                <ModalTrigger
-                                  title="Sửa kỳ sử dụng"
-                                  triggerLabel="Sửa"
-                                  triggerClassName="text-button"
-                                >
-                                  <ItPeriodForm
-                                    services={services}
-                                    initial={p}
-                                  />
-                                </ModalTrigger>
-                              </>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {!periodRows.length ? (
-              <p className="muted">Chưa có kỳ sử dụng phù hợp.</p>
-            ) : null}
-          </section>
-        </>
+            ))}
+          </nav>
+          <ItServiceTable
+            rows={rows.filter((r) => !state || r.status.state === state)}
+            categories={categories}
+            services={services}
+            periods={periods}
+            manage={manage}
+            importable={importable}
+          />
+        </section>
       ) : null}
       {tab === "costs" ? (
         <section className="panel">
           <div className="section-heading">
-            <h2>Chi phí đã xác nhận</h2>
-            <strong>{formatMoney(summary.total)}</strong>
+            <h2>Chi phí đã ghi nhận: {formatMoney(summary.total)}</h2>
+            <div className="it-row-actions">
+              <Link className="text-button" href="/it-costs?tab=documents">Hồ sơ chứng từ</Link>
+              {importable && manage ? <ItDocumentImport categories={categories} services={services} periods={periods} /> : null}
+            </div>
           </div>
           <div className="table-wrap">
             <table>
@@ -675,7 +466,7 @@ export default async function ItCostsPage({
                     </td>
                     <td>
                       <strong>{l.category_name}</strong>
-                      <small>{l.service_name || "Chưa liên kết dịch vụ"}</small>
+                      <small>{l.service_name || "Chi một lần"}</small>
                     </td>
                     <td className="it-description">{l.description}</td>
                     <td className="it-money">
@@ -693,15 +484,22 @@ export default async function ItCostsPage({
                       </span>
                     </td>
                     <td>
-                      {manage ? (
-                        <ItEntryEdit
-                          id={l.entry_id}
-                          categories={categories}
-                          services={services}
-                          periods={periods}
-                          canRemove={can(access, "it_costs.delete")}
-                        />
-                      ) : null}
+                      <div className="it-row-actions">
+                        {l.document_id ? (
+                          <a className="text-button" href={`/api/it-costs/documents/${l.document_id}`} target="_blank" rel="noreferrer">
+                            Xem PDF
+                          </a>
+                        ) : null}
+                        {manage ? (
+                          <ItEntryEdit
+                            id={l.entry_id}
+                            categories={categories}
+                            services={services}
+                            periods={periods}
+                            canRemove={can(access, "it_costs.delete")}
+                          />
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -803,6 +601,7 @@ export default async function ItCostsPage({
           categories={categories}
           summary={summary}
           filter={filter}
+          services={rows}
           canExport={exportable}
         />
       ) : null}
@@ -848,7 +647,7 @@ export default async function ItCostsPage({
           </div>
         </section>
       ) : null}
-      {["costs", "services", "documents"].includes(tab) ? (
+      {["costs", "documents"].includes(tab) ? (
         <div className="it-pagination">
           <span>
             {count} dòng · 20 dòng/trang · Trang {filter.page}/{last}

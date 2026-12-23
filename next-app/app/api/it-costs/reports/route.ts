@@ -6,6 +6,9 @@ import { parseItFilter } from "@/lib/it-costs";
 import { addVehicleReportHeader } from "@/lib/vehicle-report-brand";
 import { renderReportPdf, type LocalReport } from "@/lib/local-report-file";
 import { formatDate, vietnamToday } from "@/lib/format";
+import { buildItServiceRows, renewalAction } from "@/lib/it-service-status";
+import { loadItServiceData } from "@/lib/it-service-data";
+import { PDFDocument } from "pdf-lib";
 export const maxDuration = 60;
 type CostRow = {
   line_id: string;
@@ -18,6 +21,7 @@ type CostRow = {
   category_name: string;
   service_id: string | null;
   service_name: string | null;
+  document_number?: string | null;
   description: string;
   amount_before_tax: number;
   tax_amount: number;
@@ -78,7 +82,30 @@ export async function GET(request: NextRequest) {
       { error: "Báo cáo quá lớn, hãy lọc theo năm/tháng." },
       { status: 422 },
     );
-  const subtitle = `${filter.year ? `Năm ${filter.year}` : "Tất cả năm"}${filter.month ? ` · Tháng ${filter.month}` : ""} · Ngày ghi nhận chi phí · Ngày xuất ${formatDate(vietnamToday())}`;
+  const loaded = await loadItServiceData(supabase).catch(() => null);
+  if (!loaded)
+    return NextResponse.json({ error: "Không đọc đủ các dịch vụ và kỳ hạn." }, { status: 500 });
+  const today = vietnamToday();
+  const validity = buildItServiceRows(loaded.services, loaded.periods, loaded.extras, today)
+    .filter(({ service }) => selected.includes(service.category_id) && (!filter.service || service.id === filter.service))
+    .map(({ service, status, extra }) => {
+      const shown = status.current ?? status.last;
+      return {
+        category: loaded.categories.find((c) => c.id === service.category_id)?.name || "",
+        service: service.name,
+        identifier: service.identifier,
+        provider: service.provider,
+        contract: extra?.contract || "",
+        invoice: extra?.invoice_number || "",
+        starts: shown ? formatDate(shown.starts_on) : "",
+        expires: status.last ? formatDate(status.last.expires_on) : "",
+        days: status.state === "stopped" ? null : status.days,
+        status: status.label,
+        action: status.state === "expired" || status.state === "soon" ? renewalAction(extra?.contract) : status.state === "nodate" ? "Bổ sung ngày hết hạn" : "",
+        last_amount: extra?.last_amount ?? 0,
+      };
+    });
+  const subtitle = `${filter.year ? `Năm ${filter.year}` : "Tất cả năm"}${filter.month ? ` · Tháng ${filter.month}` : ""} · Ngày ghi nhận chi phí · Ngày xuất ${formatDate(today)}`;
   const report: LocalReport = {
     report_name: "BÁO CÁO CHI PHÍ CÔNG NGHỆ THÔNG TIN",
     summary: subtitle,
@@ -92,6 +119,7 @@ export async function GET(request: NextRequest) {
       { key: "tax_amount", label: "VAT" },
       { key: "amount_after_tax", label: "Sau thuế" },
       { key: "payment", label: "Thanh toán" },
+      { key: "invoice", label: "Số hóa đơn" },
     ],
     rows: rows.map((r) => ({
       date: formatDate(r.recognized_on),
@@ -108,11 +136,35 @@ export async function GET(request: NextRequest) {
           : r.payment_status === "unpaid"
             ? "Chưa thanh toán"
             : "Chưa xác nhận",
+      invoice: r.document_number || "",
     })),
   };
   if (format === "pdf") {
     try {
-      const b = await renderReportPdf(report);
+      // Mỗi bảng tối đa 6 cột để in trọn trên một trang ngang.
+      const parts = await Promise.all([
+        renderReportPdf({
+          ...report,
+          summary: `${subtitle} · Tổng ${new Intl.NumberFormat("vi-VN").format(rows.reduce((n, r) => n + Number(r.amount_after_tax), 0))} ₫`,
+          columns: ["date", "category", "provider", "description", "amount_after_tax", "payment"].map((key) => report.columns.find((c) => c.key === key)!),
+        }),
+        renderReportPdf({
+          report_name: "TÌNH TRẠNG HIỆU LỰC DỊCH VỤ CNTT",
+          summary: `Tính đến ngày ${formatDate(today)} · ${validity.length} dịch vụ`,
+          columns: [
+            { key: "service", label: "Dịch vụ" }, { key: "provider", label: "Nhà cung cấp" }, { key: "contract", label: "Hợp đồng" },
+            { key: "expires", label: "Hết hạn" }, { key: "status", label: "Tình trạng" }, { key: "action", label: "Việc cần làm" },
+          ],
+          rows: validity,
+        }),
+      ]);
+      const merged = await PDFDocument.create();
+      merged.setTitle(report.report_name);
+      for (const part of parts) {
+        const source = await PDFDocument.load(part);
+        for (const page of await merged.copyPages(source, source.getPageIndices())) merged.addPage(page);
+      }
+      const b = await merged.save();
       return new NextResponse(new Uint8Array(b), {
         headers: {
           "Content-Type": "application/pdf",
@@ -138,6 +190,8 @@ export async function GET(request: NextRequest) {
     headers: string[],
     values: unknown[][],
     moneyColumns: number[],
+    note = subtitle,
+    withTotals = true,
   ) {
     const s = book.addWorksheet(name, {
       views: [{ state: "frozen", ySplit: 5 }],
@@ -148,16 +202,18 @@ export async function GET(request: NextRequest) {
         fitToHeight: 0,
       },
     });
-    await addVehicleReportHeader(book, s, headers.length, title, subtitle);
+    await addVehicleReportHeader(book, s, headers.length, title, note);
     s.getRow(5).values = headers;
     for (const v of values) s.addRow(v.map(safe));
-    const totals = s.addRow(["TỔNG CỘNG"]);
-    for (const c of moneyColumns) {
-      totals.getCell(c).value = values.reduce(
+    // Bảng hiệu lực không có dòng tổng: lần chi gần nhất của các dịch vụ thuộc nhiều năm khác nhau.
+    const totals = withTotals ? s.addRow(["TỔNG CỘNG"]) : null;
+    const lastRow = 5 + values.length;
+    for (const c of totals ? moneyColumns : []) {
+      totals!.getCell(c).value = values.reduce(
         (n, r) => n + (Number(r[c - 1]) || 0),
         0,
       );
-      totals.getCell(c).numFmt = '#,##0 "₫"';
+      totals!.getCell(c).numFmt = '#,##0 "₫"';
     }
     s.columns.forEach(
       (c, i) =>
@@ -169,7 +225,7 @@ export async function GET(request: NextRequest) {
       r.eachCell((c) => {
         c.alignment = { vertical: "middle", wrapText: true };
         c.border = { bottom: { style: "thin", color: { argb: "FFD2E2EA" } } };
-        if (n === 5 || n === totals.number) {
+        if (n === 5 || n === totals?.number) {
           c.fill = {
             type: "pattern",
             pattern: "solid",
@@ -190,9 +246,9 @@ export async function GET(request: NextRequest) {
     });
     s.autoFilter = {
       from: { row: 5, column: 1 },
-      to: { row: Math.max(5, totals.number - 1), column: headers.length },
+      to: { row: lastRow, column: headers.length },
     };
-    s.pageSetup.printArea = `A1:${s.getColumn(headers.length).letter}${totals.number}`;
+    s.pageSetup.printArea = `A1:${s.getColumn(headers.length).letter}${totals?.number ?? lastRow}`;
     return s;
   }
   const groups = new Map<string, { name: string; months: number[] }>();
@@ -228,59 +284,14 @@ export async function GET(request: NextRequest) {
     report.rows.map((r) => report.columns.map((c) => r[c.key])),
     [6, 7, 8],
   );
-  const ids = [
-    ...new Set(
-      rows.map((r) => r.service_id).filter((id): id is string => !!id),
-    ),
-  ];
-  const periods: unknown[][] = [];
-  for (let batch = 0; batch < ids.length; batch += 100) {
-    let done = false;
-    for (let offset = 0; offset < 50000; offset += 500) {
-      const r = await supabase
-        .from("it_service_periods")
-        .select(
-          "id,service_id,starts_on,expires_on,cycle,status,it_services(name,provider)",
-        )
-        .in("service_id", ids.slice(batch, batch + 100))
-        .order("id")
-        .range(offset, offset + 499);
-      if (r.error)
-        return NextResponse.json(
-          { error: "Không đọc đủ các kỳ dịch vụ." },
-          { status: 500 },
-        );
-      for (const p of r.data) {
-        const s = p.it_services as unknown as {
-          name: string;
-          provider: string;
-        } | null;
-        periods.push([
-          s?.name || "",
-          s?.provider || "",
-          formatDate(p.starts_on),
-          formatDate(p.expires_on),
-          p.cycle,
-          p.status,
-        ]);
-      }
-      if (r.data.length < 500) {
-        done = true;
-        break;
-      }
-    }
-    if (!done)
-      return NextResponse.json(
-        { error: "Quá nhiều kỳ dịch vụ, cần lọc bớt." },
-        { status: 422 },
-      );
-  }
   await sheet(
-    "Dich vu va ky han",
-    "DỊCH VỤ VÀ KỲ HẠN LIÊN QUAN",
-    ["Dịch vụ", "Nhà cung cấp", "Bắt đầu", "Hết hạn", "Chu kỳ", "Trạng thái"],
-    periods,
-    [],
+    "Tinh trang hieu luc",
+    "TÌNH TRẠNG HIỆU LỰC DỊCH VỤ CNTT",
+    ["Danh mục", "Dịch vụ", "Tên miền / mã đường truyền", "Nhà cung cấp", "Hợp đồng", "Hóa đơn gần nhất", "Bắt đầu", "Hết hạn", "Còn lại (ngày)", "Tình trạng", "Việc cần làm", "Lần chi gần nhất"],
+    validity.map((v) => [v.category, v.service, v.identifier, v.provider, v.contract, v.invoice, v.starts, v.expires, v.days ?? "", v.status, v.action, v.last_amount]),
+    [12],
+    `Tính đến ngày ${formatDate(today)} · ${validity.length} dịch vụ`,
+    false,
   );
   const bytes = await book.xlsx.writeBuffer();
   return new NextResponse(new Uint8Array(bytes), {

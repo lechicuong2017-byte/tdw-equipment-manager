@@ -7,7 +7,9 @@ const SESSION_COOKIE = "tdw_session";
 export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDevelopment = process.env.NODE_ENV === "development";
-  const contentSecurityPolicy = [
+  // Worker OCR chạy theo CSP của chính tệp worker: chỉ được nạp mã cùng máy chủ và chạy WebAssembly.
+  const isOcrAsset = request.nextUrl.pathname.startsWith("/ocr/");
+  const contentSecurityPolicy = isOcrAsset ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" : [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",

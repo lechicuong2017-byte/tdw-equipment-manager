@@ -9,6 +9,7 @@ import { cache } from "react";
 import { hasModule } from "@/lib/auth";
 import { getPool, query } from "@/lib/db/pool";
 import { vietnamToday } from "@/lib/format";
+import { itServiceStatus, type ItPeriodLike, type ItServiceExtra } from "@/lib/it-service-status";
 import type { AccessProfile } from "@/lib/types";
 
 export type NotificationModule = "equipment" | "vehicles" | "supplies" | "it_costs";
@@ -37,7 +38,7 @@ const RECENT_EXPIRED_DAYS = 30; // bảo hành/vé quý hết hạn quá lâu th
 const TOLL_SOON_DAYS = 15;
 const SUPPLY_SOON_DAYS = 7;
 
-type Db = { from: (table: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Db = { from: (table: string) => any; rpc: (name: string, args: Record<string, unknown>) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 function daysBetween(from: string, to: string) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
@@ -228,31 +229,26 @@ async function vehicleNotifications(db: Db, today: string): Promise<AppNotificat
 }
 
 async function itCostNotifications(db: Db, today: string): Promise<AppNotification[]> {
-  const { data } = await db.from("it_service_periods")
-    .select("id,service_id,starts_on,expires_on,remind_days,status,it_services(name,identifier,provider)")
-    .eq("status", "active")
-    .limit(2000);
-  const periods = (data ?? []) as Array<{
-    id: string; service_id: string; starts_on: string; expires_on: string; remind_days: number | null; status: string;
-    it_services?: { name?: string; identifier?: string; provider?: string } | { name?: string }[];
-  }>;
+  const [{ data: services }, { data: rows }, extras] = await Promise.all([
+    db.from("it_services").select("id,name,identifier,provider,status").eq("status", "active").limit(1000),
+    db.from("it_service_periods").select("id,service_id,starts_on,expires_on,remind_days,status").eq("status", "active").limit(2000),
+    db.rpc("it_service_overview", {}),
+  ]);
+  const periods = (rows ?? []) as ItPeriodLike[];
+  const contracts = new Map(((extras.data ?? []) as ItServiceExtra[]).map((item) => [item.service_id, item.contract]));
   const out: AppNotification[] = [];
-  for (const period of periods) {
-    if (period.starts_on > today) continue;
-    const days = daysBetween(today, period.expires_on);
-    if (days > Number(period.remind_days ?? 30)) continue;
-    // Đã có kỳ gia hạn mới còn hiệu lực thì bỏ qua kỳ cũ.
-    const renewed = periods.some((next) => next.service_id === period.service_id && next.expires_on > period.expires_on && next.starts_on <= today && next.expires_on >= today);
-    if (renewed) continue;
-    const service = one(period.it_services) as { name?: string; identifier?: string; provider?: string } | undefined;
-    const severity = days < 0 ? "overdue" : "soon";
+  for (const service of (services ?? []) as Array<{ id: string; name: string; identifier?: string; provider?: string; status: string }>) {
+    const status = itServiceStatus(service.status, periods.filter((period) => period.service_id === service.id), today);
+    if (!status.last || status.days === null || (status.state !== "expired" && status.state !== "soon")) continue;
+    const severity = status.state === "expired" ? "overdue" : "soon";
+    const contract = contracts.get(service.id);
     out.push({
-      key: `it-renew:${period.id}:${period.expires_on}:${severity}`,
+      key: `it-renew:${status.last.id}:${status.last.expires_on}:${severity}`,
       module: "it_costs",
       severity,
-      title: `${severity === "overdue" ? "Dịch vụ đã hết hạn" : "Sắp đến hạn gia hạn"}: ${service?.name || "Dịch vụ CNTT"}`,
-      detail: `${[service?.identifier, service?.provider].filter(Boolean).join(" · ") || "Dịch vụ"} · ${dueText(days)}`,
-      date: period.expires_on,
+      title: `${severity === "overdue" ? "Dịch vụ đã hết hạn" : contract ? "Sắp đến hạn ký lại hợp đồng" : "Sắp đến hạn gia hạn"}: ${service.name}`,
+      detail: `${[service.provider, contract ? `HĐ ${contract}` : service.identifier].filter(Boolean).join(" · ") || "Dịch vụ"} · ${dueText(status.days)}`,
+      date: status.last.expires_on,
       href: "/it-costs",
     });
   }

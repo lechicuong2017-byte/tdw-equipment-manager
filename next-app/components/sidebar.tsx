@@ -71,9 +71,8 @@ export function Sidebar({ access }: { access: AccessProfile }) {
   const itNavItems = [
     { href: "/it-costs", label: "Tổng quan CNTT", icon: "server" as const, permission: "it_costs.view", tone: "rose" },
     { href: "/it-costs?tab=services", label: "Dịch vụ & gia hạn", icon: "timeline" as const, permission: "it_costs.view", tone: "violet" },
-    { href: "/it-costs?tab=costs", label: "Chi phí", icon: "value" as const, permission: "it_costs.view", tone: "blue" },
-    { href: "/it-costs?tab=documents", label: "Chứng từ", icon: "assets" as const, permission: "it_costs.view", tone: "cyan" },
-    { href: "/it-costs?tab=reports", label: "Báo cáo năm", icon: "reports" as const, permission: "reports.it_costs.export", tone: "rose" },
+    { href: "/it-costs?tab=costs", label: "Chi phí & hóa đơn", icon: "value" as const, permission: "it_costs.view", tone: "blue" },
+    { href: "/it-costs?tab=reports", label: "Báo cáo", icon: "reports" as const, permission: "reports.it_costs.export", tone: "rose" },
     { href: "/it-costs?tab=categories", label: "Danh mục", icon: "settings" as const, permission: "it_costs.settings", tone: "amber" },
   ];
   const telecomNavItems = [

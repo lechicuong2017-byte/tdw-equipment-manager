@@ -4,15 +4,24 @@ Kế hoạch gốc: [42-it-cost-module-implementation-plan.md](42-it-cost-module
 
 ## Người dùng thao tác ở đâu
 
-Trong **Đổi phân hệ**, khối **Chi phí công nghệ thông tin** nằm sau Chi phí viễn thông, dùng icon máy chủ và màu hồng tím. Route chính `/it-costs` có sáu mục: Tổng quan, Dịch vụ & gia hạn, Chi phí, Chứng từ, Báo cáo, Danh mục. Các danh sách kỳ hạn, dòng chi phí và chứng từ phân trang 20 dòng.
+Trong **Đổi phân hệ**, khối **Chi phí công nghệ thông tin** nằm sau Chi phí viễn thông. Route `/it-costs` có năm mục: Tổng quan, Dịch vụ & gia hạn, Chi phí & hóa đơn, Báo cáo, Danh mục.
 
-1. Thêm dịch vụ và kỳ sử dụng để theo dõi gia hạn; hoặc tạo dịch vụ/kỳ ngay trong dòng chi phí. Mã dịch vụ tạo từ chứng từ được tự sinh.
-2. Nhập tay bằng **+ Chi phí**, hoặc **Nhập PDF / DOCX** để đọc chứng từ. Với PDF có chữ nhưng bảng là ảnh, chọn OCR toàn bộ PDF. Nếu không nhận diện được trường, nhập bổ sung từ bản gốc.
-3. Ở bước xem trước, chọn từng dòng và gán danh mục. Sửa tiền trước thuế, VAT, sau thuế riêng từng dòng; không áp một thuế suất chung. Đơn giá/số lượng chỉ tham khảo, không tự nhân tổng hợp đồng lên mỗi dòng.
-4. Chọn tạo chi phí, bổ sung chứng từ cho khoản chi cũ hoặc chỉ lưu hồ sơ. Có bộ tìm khoản chi theo nhà cung cấp để liên kết hợp đồng/hóa đơn; bảng Chứng từ có nút xem/tải. Trong sửa khoản chi có nút gỡ liên kết, chỉ dành cho quyền xóa.
-5. Đối chiếu và xác nhận chứng từ, rồi xác nhận ngày ghi nhận chi phí. Đã thanh toán cần có ngày thanh toán. Tải file lên không tự xác nhận đã thanh toán.
+1. Bấm **Nhập hóa đơn PDF**, thả một hoặc nhiều hóa đơn. Mỗi hóa đơn thành một thẻ có nhà cung cấp, số, ngày, từng khoản tiền, danh mục và thời hạn. Hóa đơn đã lưu trước đây được báo trùng và không ghi thêm.
+2. Hóa đơn có ghi thời hạn thì ngày bắt đầu/hết hạn tự điền. Hóa đơn chỉ ghi "1 năm", "12 tháng" thì chọn ngày bắt đầu, ngày hết hạn tự tính; có nút nối tiếp kỳ trước hoặc tính từ ngày hóa đơn. Hệ thống không tự đoán ngày bắt đầu. Có thể lưu trước, bổ sung ngày sau ở mục Dịch vụ & gia hạn.
+3. Khoản làm một lần (lập trình, xử lý lỗi, mua bản quyền vĩnh viễn) đặt là "Chi một lần", không nhắc gia hạn.
+4. Khi dịch vụ vào thời gian nhắc (mặc định 30 ngày) hoặc đã hết hạn, Tổng quan và chuông thông báo liệt kê việc cần làm: gia hạn dịch vụ, hoặc ký lại hợp đồng nếu lần trước có số hợp đồng. Bấm **Nhập hóa đơn gia hạn** ở dịch vụ đó; có kỳ mới thì hết nhắc.
+5. **Báo cáo** xem chi phí theo danh mục × tháng và tình trạng hiệu lực; xuất Excel hoặc PDF.
+6. **+ Nhập tay** dùng khi không có hóa đơn. Hợp đồng, DOCX và chứng từ chỉ lưu hồ sơ nằm ở **Chi phí & hóa đơn → Lưu hợp đồng / DOCX** và **Hồ sơ chứng từ**.
 
-Sửa/lưu thành công đóng popup và làm mới danh sách. Lỗi giữ dữ liệu để thử lại. Đổi tệp hoặc đóng popup hủy tác vụ đọc và xóa preview cũ. Không chuẩn hóa text mỗi lần gõ, để giữ dấu cách và bộ gõ tiếng Việt.
+Lỗi giữ nguyên dữ liệu để thử lại. Đóng popup hủy tác vụ đọc và xóa preview.
+
+### Tình trạng hiệu lực
+
+Tính tại một nơi, `next-app/lib/it-service-status.ts`, dùng chung cho Tổng quan, bảng dịch vụ, chuông và báo cáo: đã hết hạn, sắp hết hạn, chưa có ngày hạn, còn hiệu lực, ngừng dùng. Mốc nhắc là kỳ có ngày hết hạn muộn nhất.
+
+### Đọc hóa đơn điện tử
+
+`next-app/lib/it-invoice-parser.ts` dựng lại hàng/cột theo vị trí chữ trong PDF, neo vào dòng đánh số cột "1 2 3 4 5 6=4x5". Trường nào không đọc được thì để trống và báo thiếu. PDF scan đi qua OCR rồi dùng cùng parser. Worker OCR nạp thẳng từ `/ocr/` với CSP riêng trong `next-app/proxy.ts`.
 
 ## Quy tắc số liệu và lịch sử
 
@@ -33,7 +42,10 @@ Các đường dẫn dưới đây tính từ thư mục gốc repository.
 | `next-app/app/(protected)/it-costs/page.tsx` | Tải các tab, bộ lọc URL, truy vấn có phân trang và hiển thị tổng quan/cảnh báo |
 | `next-app/app/(protected)/it-costs/actions.ts` | Kiểm tra quyền và Zod; gọi RPC; đọc hồ sơ khi mở sửa; chuẩn bị upload, xác minh hash/chữ ký tệp, đối chiếu chứng từ |
 | `next-app/components/it-cost-forms.tsx` | Form dịch vụ, kỳ hạn, danh mục, dòng chi phí và popup sửa tải theo yêu cầu |
-| `next-app/components/it-cost-import.tsx` | Chọn tệp, tiến độ/hủy, preview sửa/chọn dòng, tìm hồ sơ liên kết, upload trực tiếp Storage |
+| `next-app/components/it-cost-import.tsx` | Nhập nhiều hóa đơn PDF, thẻ kiểm tra từng hóa đơn, chống trùng, lưu một lần |
+| `next-app/components/it-service-table.tsx` | Bảng dịch vụ, thời hạn, tình trạng và thao tác gia hạn |
+| `next-app/lib/it-service-data.ts` | Đọc đủ dịch vụ, kỳ hạn và lần chi gần nhất |
+| `next-app/components/it-document-import.tsx` | Hợp đồng / DOCX / hồ sơ: chọn tệp, tiến độ/hủy, preview sửa/chọn dòng, tìm hồ sơ liên kết, upload trực tiếp Storage |
 | `next-app/lib/it-document-reader.ts` | PDF.js, OCR Worker, DOCX XML/bảng/header/footer và OCR ảnh; không thực thi macro hoặc liên kết ngoài |
 | `next-app/lib/it-cost-documents.ts` | Gợi ý trường theo nhãn, tiền/ngày, nguồn trang/dòng, kiểm tra dung lượng giải nén DOCX |
 | `next-app/lib/it-costs.ts` | Schema dùng chung, dữ liệu form, bộ lọc, trạng thái kỳ hạn và tổng dòng |
@@ -53,7 +65,7 @@ Migration bổ sung: `supabase/migrations/202610140001_it_cost_management.sql`. 
 
 | Bảng | Dữ liệu |
 | --- | --- |
-| `it_cost_categories` | 8 danh mục khởi tạo và danh mục admin bổ sung |
+| `it_cost_categories` | 9 danh mục khởi tạo (danh mục "Phần mềm & bản quyền" tự thêm khi ứng dụng chạy, không cần migration) và danh mục admin bổ sung |
 | `it_services` | Dịch vụ, định danh, nhà cung cấp và trạng thái |
 | `it_service_periods` | Các kỳ sử dụng/gia hạn và liên kết kỳ trước |
 | `it_cost_entries` | Ngày ghi nhận, thanh toán, trạng thái và version khoản chi |
@@ -72,7 +84,7 @@ Bucket `it-cost-documents` private, tối đa 20 MB/tệp; chính sách theo mod
 - PDF tối đa 50 trang; DOCX tối đa 50 ảnh OCR, 1.000 thành phần ZIP và 60 MB giải nén. Bản mã hóa/hỏng/macro bị từ chối. Đọc scan cần thời gian theo số trang và máy người dùng; có hủy tác vụ.
 - Parser gợi ý theo nhãn và bảng, không bảo đảm đọc đủ mọi bố cục. Thuế/phí hỗn hợp, OCR sai số hoặc chỉ có ngày hết hạn cần người dùng đối chiếu; không tự suy ngày bắt đầu hoặc điền 0 cho ô chưa đọc được. Những mẫu scan thật đã được thử đọc cục bộ, không được nhập vào production để test.
 - Bộ chọn tham chiếu hiện hỗ trợ tối đa 1.000 danh mục, 1.000 dịch vụ và 2.000 kỳ; vượt ngưỡng báo lỗi rõ, không âm thầm cắt danh sách. Cần thay bằng bộ chọn tìm kiếm từ server khi dữ liệu đạt ngưỡng này.
-- XLSX tối đa dưới 50.000 dòng (đọc 500 dòng/lượt); quá giới hạn yêu cầu lọc bớt. PDF dùng helper chung với ngưỡng 1.000 dòng. XLSX có Tổng hợp danh mục, Chi tiết chi phí, Dịch vụ và kỳ hạn liên quan, logo TDW và tổng cuối bảng.
+- XLSX tối đa dưới 50.000 dòng (đọc 500 dòng/lượt); quá giới hạn yêu cầu lọc bớt. PDF dùng helper chung với ngưỡng 1.000 dòng. XLSX có Tổng hợp danh mục, Chi tiết chi phí và Tình trạng hiệu lực, có logo TDW.
 - Email nhắc hạn, nhập XLSX, ngoại tệ, trả từng phần và phân bổ kế toán không thuộc bản này. Nhắc hạn ở đây là cảnh báo trong ứng dụng.
 
 ## Kiểm chứng và phát hành

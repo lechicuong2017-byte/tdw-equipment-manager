@@ -1,5 +1,7 @@
 import { emptyItLine, type ItLine } from "./it-costs";
-export type ItTextSource = { ref: string; text: string; ocr: boolean };
+/** Một mẩu chữ và vị trí trên trang (y tăng từ trên xuống), dùng để dựng lại bảng hóa đơn. */
+export type ItTextItem = { s: string; x: number; y: number; w: number; h: number };
+export type ItTextSource = { ref: string; text: string; ocr: boolean; items?: ItTextItem[] };
 export type ItDocumentDraft = {
   provider: string;
   number: string;

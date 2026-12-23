@@ -23,6 +23,7 @@ import {
   type ItLine,
   type ItActionState,
 } from "@/lib/it-costs";
+import { addMonthsMinusDay, nextDay } from "@/lib/it-invoice-parser";
 import { formatMoney } from "@/lib/format";
 
 function useSave() {
@@ -92,6 +93,7 @@ export function ItServiceForm({
         void run(() =>
           saveItEntity("service", {
             ...Object.fromEntries(f),
+            code: String(f.get("code") || "").trim() || `IT-${crypto.randomUUID().slice(0, 8)}`,
             id: initial?.id || "",
             version: initial?.version || 1,
           }),
@@ -104,7 +106,7 @@ export function ItServiceForm({
             Mã dịch vụ
             <input
               name="code"
-              required
+              placeholder="Để trống sẽ tự tạo"
               maxLength={60}
               defaultValue={initial?.code}
             />
@@ -177,21 +179,34 @@ export function ItServiceForm({
     </form>
   );
 }
-function nextDay(s: string) {
-  const d = new Date(`${s}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+const cycleMonths: Record<string, number> = { month: 1, quarter: 3, year: 12 };
+/** Kỳ cũ dài đúng bao nhiêu tháng, để đề xuất kỳ gia hạn cùng độ dài. */
+function wholeMonths(p?: ItPeriod) {
+  if (!p) return 12;
+  for (let m = 1; m <= 120; m++) if (addMonthsMinusDay(p.starts_on, m) === p.expires_on) return m;
+  return 0;
 }
 export function ItPeriodForm({
   services,
   initial,
   renew,
+  serviceId = "",
 }: {
   services: ItService[];
   initial?: ItPeriod;
   renew?: ItPeriod;
+  serviceId?: string;
 }) {
   const { pending, error, run } = useSave();
+  const months = wholeMonths(initial || renew);
+  const [starts, setStarts] = useState(initial?.starts_on || (renew ? nextDay(renew.expires_on) : ""));
+  const [cycle, setCycle] = useState(
+    () => Object.keys(cycleMonths).find((k) => cycleMonths[k] === months) || "custom",
+  );
+  const [expires, setExpires] = useState(initial?.expires_on || (renew && months ? addMonthsMinusDay(starts, months) : ""));
+  const suggest = (start: string, kind: string) => {
+    if (start && cycleMonths[kind]) setExpires(addMonthsMinusDay(start, cycleMonths[kind]));
+  };
   return (
     <form
       className="it-form"
@@ -217,7 +232,7 @@ export function ItPeriodForm({
             <select
               name="service_id"
               required
-              defaultValue={initial?.service_id || renew?.service_id || ""}
+              defaultValue={initial?.service_id || renew?.service_id || serviceId}
             >
               <option value="">Chọn dịch vụ</option>
               {services.map((s) => (
@@ -231,7 +246,11 @@ export function ItPeriodForm({
             Chu kỳ
             <select
               name="cycle"
-              defaultValue={initial?.cycle || renew?.cycle || "year"}
+              value={cycle}
+              onChange={(e) => {
+                setCycle(e.target.value);
+                suggest(starts, e.target.value);
+              }}
             >
               <option value="month">Tháng</option>
               <option value="quarter">Quý</option>
@@ -245,9 +264,11 @@ export function ItPeriodForm({
               type="date"
               name="starts_on"
               required
-              defaultValue={
-                initial?.starts_on || (renew ? nextDay(renew.expires_on) : "")
-              }
+              value={starts}
+              onChange={(e) => {
+                setStarts(e.target.value);
+                suggest(e.target.value, cycle);
+              }}
             />
           </label>
           <label>
@@ -256,7 +277,8 @@ export function ItPeriodForm({
               type="date"
               name="expires_on"
               required
-              defaultValue={initial?.expires_on}
+              value={expires}
+              onChange={(e) => setExpires(e.target.value)}
             />
           </label>
           <label>
@@ -926,7 +948,8 @@ export function ItManualEntry({
   return (
     <ModalTrigger
       title="Ghi nhận chi phí CNTT"
-      triggerLabel="+ Chi phí"
+      triggerLabel="+ Nhập tay"
+      triggerClassName="secondary-button"
       size="wide"
     >
       <ItEntryForm

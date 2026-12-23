@@ -35,9 +35,10 @@ async function filteredCosts(ctx: RpcContext, filter: Record<string, unknown> = 
   const rows = await query<any>(
     getPool(),
     `SELECT l.id AS line_id, e.id AS entry_id, e.recognized_on, e.provider, e.payment_status, e.paid_on, l.category_id, c.name AS category_name,
-       l.service_id, s.name AS service_name, l.description, l.amount_before_tax, l.tax_amount, l.amount_after_tax, e.version AS entry_version
+       l.service_id, s.name AS service_name, l.document_id, d.number AS document_number, l.description, l.amount_before_tax, l.tax_amount, l.amount_after_tax, e.version AS entry_version
      FROM ${visible(ctx, "it_cost_entry_lines")} l JOIN ${visible(ctx, "it_cost_entries")} e ON e.id = l.entry_id
      JOIN ${visible(ctx, "it_cost_categories")} c ON c.id = l.category_id LEFT JOIN ${visible(ctx, "it_services")} s ON s.id = l.service_id
+     LEFT JOIN ${visible(ctx, "it_documents")} d ON d.id = l.document_id
      WHERE ${where.join(" AND ")}`,
     params,
   );
@@ -52,7 +53,60 @@ async function filteredCosts(ctx: RpcContext, filter: Record<string, unknown> = 
   }));
 }
 
+let softwareCategoryReady: Promise<void> | null = null;
+/** Bổ sung danh mục "Phần mềm & bản quyền" cho CSDL đã chạy từ trước (mỗi tiến trình một lần, không đè dữ liệu cũ). */
+export function ensureItCategories() {
+  softwareCategoryReady ??= query(
+    getPool(),
+    "INSERT IGNORE INTO it_cost_categories (id, code, name, sort_order, active) VALUES (UUID(), 'software', 'Phần mềm & bản quyền', 7, TRUE)",
+  ).then(() => undefined).catch((error) => {
+    softwareCategoryReady = null;
+    console.error("[it-costs] chưa thêm được danh mục phần mềm:", error instanceof Error ? error.message : error);
+  });
+  return softwareCategoryReady;
+}
+
 export const itCostRpcs: Record<string, RpcHandler> = {
+  /** Lần chi gần nhất, hóa đơn và số hợp đồng của từng dịch vụ (cho danh sách dịch vụ, nhắc hạn, báo cáo). */
+  async it_service_overview(_args, ctx) {
+    if (!hasPermission(ctx, "it_costs.view")) return [];
+    const rows = await query<any>(
+      getPool(),
+      `SELECT l.service_id, l.entry_id, e.recognized_on, l.amount_after_tax, d.id AS document_id, d.kind, d.name AS document_name, d.number, d.reference
+       FROM ${visible(ctx, "it_cost_entry_lines")} l JOIN ${visible(ctx, "it_cost_entries")} e ON e.id = l.entry_id
+       LEFT JOIN ${visible(ctx, "it_documents")} d ON d.id = l.document_id
+       WHERE l.service_id IS NOT NULL AND e.status = 'confirmed'
+       ORDER BY e.recognized_on DESC, e.created_at DESC, l.entry_id`,
+    );
+    const out = new Map<string, { entry: string; value: Record<string, unknown> & { last_amount: number; contract: string } }>();
+    for (const r of rows) {
+      const found = out.get(r.service_id);
+      if (found && found.entry !== r.entry_id) continue;
+      const contract = r.kind === "contract" ? r.number || r.reference : r.reference;
+      if (found) {
+        found.value.last_amount += Number(r.amount_after_tax);
+        found.value.contract ||= contract || "";
+      } else out.set(r.service_id, { entry: r.entry_id, value: {
+        service_id: r.service_id, last_amount: Number(r.amount_after_tax), last_on: r.recognized_on ? String(r.recognized_on).slice(0, 10) : null,
+        document_id: r.document_id ?? null, document_name: r.document_name ?? "", invoice_number: r.kind === "invoice" ? r.number ?? "" : "", contract: contract || "",
+      } });
+    }
+    // Hợp đồng lưu riêng rồi liên kết vào khoản chi, dịch vụ hoặc kỳ.
+    const linked = await query<any>(
+      getPool(),
+      `SELECT k.entry_id, k.service_id, p.service_id AS period_service, d.number, d.reference
+       FROM ${visible(ctx, "it_document_links")} k JOIN ${visible(ctx, "it_documents")} d ON d.id = k.document_id
+       LEFT JOIN it_service_periods p ON p.id = k.period_id WHERE d.kind = 'contract' ORDER BY d.issued_on DESC, d.created_at DESC`,
+    );
+    for (const l of linked) {
+      const number = l.number || l.reference;
+      if (!number) continue;
+      for (const [serviceId, item] of out)
+        if (!item.value.contract && (serviceId === (l.service_id ?? l.period_service) || item.entry === l.entry_id)) item.value.contract = number;
+    }
+    return [...out.values()].map((item) => item.value);
+  },
+
   async it_filtered_costs({ target_filter }, ctx) {
     return filteredCosts(ctx, target_filter ?? {});
   },
@@ -185,6 +239,8 @@ export const itCostRpcs: Record<string, RpcHandler> = {
           const current = await t.rows<{ id: string }>("SELECT id FROM it_cost_entry_lines WHERE entry_id = ?", [id]);
           for (const c of current) if (!keep.has(c.id)) await t.delete("it_cost_entry_lines", { id: c.id });
         }
+        // Nhiều dòng của một hóa đơn có thể thuộc cùng một dịch vụ (vd. phí tên miền + phí tài khoản quản trị).
+        const created = new Map<string, string>();
         for (const item of lines as Record<string, any>[]) {
           const lineId = opt(item.id);
           const source = String(item.source_key ?? "");
@@ -192,26 +248,40 @@ export const itCostRpcs: Record<string, RpcHandler> = {
           let p = opt(item.period_id);
           if (!lineId) {
             if (docId && (await t.one("SELECT 1 AS x FROM it_cost_entry_lines WHERE document_id = ? AND source_key = ?", [docId, source]))) raise("IT_DUPLICATE_LINE");
-            if (!s && clean(item.new_service_name)) {
-              s = crypto.randomUUID();
-              await t.insert("it_services", {
+            const nameKey = `${item.category_id}|${clean(item.new_service_name).toLowerCase()}|${clean(item.new_identifier).toLowerCase()}`;
+            if (!s && clean(item.new_service_name) && created.has(nameKey)) s = created.get(nameKey)!;
+            else if (!s && clean(item.new_service_name)) {
+              // Trùng hẳn tên, danh mục, định danh và nhà cung cấp thì là dịch vụ cũ, không tạo thêm bản sao.
+              const known = await t.one<{ id: string }>(
+                "SELECT id FROM it_services WHERE category_id = ? AND name = ? AND identifier = ? AND provider = ? AND status = 'active' LIMIT 1",
+                [item.category_id, clean(item.new_service_name), clean(item.new_identifier), clean(d.provider)],
+              );
+              s = known?.id ?? crypto.randomUUID();
+              created.set(nameKey, s);
+              if (!known) await t.insert("it_services", {
                 id: s, code: `IT-${s.slice(0, 18)}`, name: clean(item.new_service_name), category_id: item.category_id,
-                identifier: item.new_identifier ?? "", provider: d.provider,
+                identifier: clean(item.new_identifier), provider: clean(d.provider),
               });
             }
             if (opt(item.starts_on) || opt(item.expires_on)) {
               if (!s || p || !opt(item.starts_on) || !opt(item.expires_on)) raise("IT_INVALID_PERIOD");
               await t.one("SELECT 1 AS x FROM it_services WHERE id = ? FOR UPDATE", [s]);
-              const overlap = await t.one(
+              const same = await t.one<{ id: string }>(
+                "SELECT id FROM it_service_periods WHERE service_id = ? AND status = 'active' AND starts_on = ? AND expires_on = ? LIMIT 1",
+                [s, item.starts_on, item.expires_on],
+              );
+              const overlap = !same && await t.one(
                 "SELECT 1 AS x FROM it_service_periods WHERE service_id = ? AND status = 'active' AND starts_on <= ? AND expires_on >= ? LIMIT 1",
                 [s, item.expires_on, item.starts_on],
               );
               if (overlap && !item.allow_overlap) raise("IT_OVERLAP");
-              const prior = await t.one<{ id: string }>(
+              const prior = same ? null : await t.one<{ id: string }>(
                 "SELECT id FROM it_service_periods WHERE service_id = ? AND expires_on < ? ORDER BY expires_on DESC, id LIMIT 1",
                 [s, item.starts_on],
               );
-              p = (await t.insert("it_service_periods", { service_id: s, starts_on: item.starts_on, expires_on: item.expires_on, cycle: "custom", renewed_from_id: prior?.id ?? null })).id as string;
+              p = same?.id ?? (await t.insert("it_service_periods", {
+                service_id: s, starts_on: item.starts_on, expires_on: item.expires_on, cycle: "custom", remind_days: Number(item.remind_days ?? 30), renewed_from_id: prior?.id ?? null,
+              })).id as string;
               if (docId) await linkDocument(t, docId, "period_id", p);
             }
           }

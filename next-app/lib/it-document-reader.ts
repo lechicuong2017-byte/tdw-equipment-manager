@@ -1,4 +1,4 @@
-import { checkDocxArchive, type ItTextSource } from "./it-cost-documents";
+import { checkDocxArchive, type ItTextItem, type ItTextSource } from "./it-cost-documents";
 import { telecomPageText } from "./telecom-invoices";
 export async function readItDocument(
   file: File,
@@ -14,13 +14,15 @@ export async function readItDocument(
   const check = () => {
     if (signal.aborted) throw new DOMException("Đã hủy đọc tệp.", "AbortError");
   };
-  async function ocr(image: HTMLCanvasElement | Blob, ref: string) {
+  async function ocr(image: HTMLCanvasElement | Blob, ref: string, items?: ItTextItem[]) {
     check();
     progress(`Đang nhận diện ${ref}…`);
     if (!worker) {
       const t = await import("tesseract.js");
       worker = await t.createWorker("vie", 1, {
         workerPath: "/ocr/worker.min.js",
+        // Nạp thẳng từ /ocr: CSP của trang (worker-src 'self') chặn worker dạng blob.
+        workerBlobURL: false,
         corePath: "/ocr",
         langPath: "/ocr",
         gzip: false,
@@ -35,6 +37,10 @@ export async function readItDocument(
     const r = await worker.recognize(image, {}, { blocks: true });
     const lines =
       r.data.blocks?.flatMap((b) => b.paragraphs.flatMap((p) => p.lines)) || [];
+    if (items)
+      for (const l of lines)
+        for (const w of l.words)
+          items.push({ s: w.text, x: w.bbox.x0, y: l.bbox.y1, w: w.bbox.x1 - w.bbox.x0, h: l.bbox.y1 - l.bbox.y0 });
     // Preserve large horizontal column gaps without sending OCR text elsewhere.
     return lines.length
       ? lines
@@ -81,6 +87,12 @@ export async function readItDocument(
           const page = await doc.getPage(n),
             content = await page.getTextContent();
           let text = telecomPageText(content.items.filter((i) => "str" in i));
+          const top = page.getViewport({ scale: 1 }).height;
+          let items: ItTextItem[] = content.items.flatMap((i) =>
+            "str" in i && i.str.trim()
+              ? [{ s: i.str, x: i.transform[4], y: top - i.transform[5], w: i.width, h: i.height || Math.abs(i.transform[3]) }]
+              : [],
+          );
           const useOcr = forceOcr || text.replace(/\s/g, "").length < 100;
           if (useOcr) {
             const viewport = page.getViewport({
@@ -93,10 +105,11 @@ export async function readItDocument(
             canvas.width = Math.ceil(viewport.width);
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvas, viewport }).promise;
-            text = await ocr(canvas, `Trang ${n}`);
+            items = [];
+            text = await ocr(canvas, `Trang ${n}`, items);
             canvas.width = canvas.height = 0;
           }
-          sources.push({ ref: `Trang ${n}`, text, ocr: useOcr });
+          sources.push({ ref: `Trang ${n}`, text, ocr: useOcr, items });
           page.cleanup();
         }
         return sources;

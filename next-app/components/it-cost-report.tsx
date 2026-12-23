@@ -1,11 +1,13 @@
 "use client";
 import { useState } from "react";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
+import type { ItServiceTableRow } from "@/components/it-service-table";
 import type { ItCategory, ItFilter } from "@/lib/it-costs";
 export function ItReport({
   categories,
   summary,
   filter,
+  services,
   canExport,
 }: {
   categories: ItCategory[];
@@ -14,6 +16,7 @@ export function ItReport({
     groups: { category_id: string; month: number; amount: number }[];
   };
   filter: ItFilter;
+  services: ItServiceTableRow[];
   canExport: boolean;
 }) {
   const [selected, setSelected] = useState(
@@ -21,6 +24,9 @@ export function ItReport({
     ),
     [pending, setPending] = useState(""),
     [error, setError] = useState("");
+  const sumOf = (keep: (g: (typeof summary.groups)[number]) => boolean) =>
+    summary.groups.filter((g) => selected.has(g.category_id) && keep(g)).reduce((n, g) => n + Number(g.amount), 0);
+  const plain = (n: number) => (n ? formatNumber(n) : "–");
   async function download(format: string) {
     setPending(format);
     setError("");
@@ -53,7 +59,7 @@ export function ItReport({
       <h2>Báo cáo chi phí theo danh mục · {filter.year || "Tất cả năm"}</h2>
       <p className="muted">
         Năm theo ngày ghi nhận chi phí. Hợp đồng nhiều năm không tự chia tiền.
-        Tổng theo đúng bộ lọc.
+        Đơn vị: đồng, đã gồm VAT.
       </p>
       <div className="it-report-choices">
         {categories.map((c) => (
@@ -73,58 +79,57 @@ export function ItReport({
         ))}
       </div>
       <div className="table-wrap">
-        <table>
+        <table className="it-month-table">
           <thead>
             <tr>
               <th>Danh mục</th>
+              <th className="it-money">Cả năm</th>
               {Array.from({ length: 12 }, (_, i) => (
-                <th key={i}>T{i + 1}</th>
+                <th className="it-money" key={i}>T{i + 1}</th>
               ))}
-              <th>Tổng</th>
             </tr>
           </thead>
           <tbody>
             {categories
               .filter((c) => selected.has(c.id))
-              .map((c) => {
-                const g = summary.groups.filter((g) => g.category_id === c.id);
-                return (
-                  <tr key={c.id}>
-                    <td>{c.name}</td>
-                    {Array.from({ length: 12 }, (_, i) => (
-                      <td className="it-money" key={i}>
-                        {formatMoney(
-                          g
-                            .filter((r) => r.month === i + 1)
-                            .reduce((s, r) => s + Number(r.amount), 0),
-                        )}
-                      </td>
-                    ))}
-                    <td className="it-money">
-                      <strong>
-                        {formatMoney(
-                          g.reduce((s, r) => s + Number(r.amount), 0),
-                        )}
-                      </strong>
-                    </td>
-                  </tr>
-                );
-              })}
+              .map((c) => (
+                <tr key={c.id}>
+                  <td>{c.name}</td>
+                  <td className="it-money"><strong>{plain(sumOf((g) => g.category_id === c.id))}</strong></td>
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <td className="it-money" key={i}>{plain(sumOf((g) => g.category_id === c.id && g.month === i + 1))}</td>
+                  ))}
+                </tr>
+              ))}
           </tbody>
           <tfoot>
             <tr>
-              <th colSpan={13}>Tổng chi phí các danh mục đã chọn</th>
-              <td className="it-money">
-                <strong>
-                  {formatMoney(
-                    summary.groups
-                      .filter((g) => selected.has(g.category_id))
-                      .reduce((s, g) => s + Number(g.amount), 0),
-                  )}
-                </strong>
-              </td>
+              <th>Tổng cộng</th>
+              <td className="it-money"><strong>{plain(sumOf(() => true))}</strong></td>
+              {Array.from({ length: 12 }, (_, i) => (
+                <td className="it-money" key={i}><strong>{plain(sumOf((g) => g.month === i + 1))}</strong></td>
+              ))}
             </tr>
           </tfoot>
+        </table>
+      </div>
+      <h3>Tình trạng hiệu lực các dịch vụ hôm nay</h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Dịch vụ</th><th>Nhà cung cấp</th><th>Hợp đồng</th><th>Hết hạn</th><th>Tình trạng</th></tr>
+          </thead>
+          <tbody>
+            {services.filter((r) => selected.has(r.service.category_id)).map(({ service, status, extra }) => (
+              <tr key={service.id}>
+                <td>{service.name}</td>
+                <td>{service.provider || "—"}</td>
+                <td>{extra?.contract || "—"}</td>
+                <td>{status.last ? formatDate(status.last.expires_on) : "—"}</td>
+                <td><span className={`status-pill ${status.className}`}>{status.label}</span></td>
+              </tr>
+            ))}
+          </tbody>
         </table>
       </div>
       {error ? (
@@ -134,14 +139,14 @@ export function ItReport({
       ) : null}
       {canExport ? (
         <div className="it-form-footer">
-          <p>XLSX gồm tổng hợp, chi tiết và các kỳ dịch vụ liên quan.</p>
+          <p>Tệp xuất gồm chi phí theo danh mục đã chọn và tình trạng hiệu lực của từng dịch vụ.</p>
           <div className="it-row-actions">
             <button
               className="primary-button"
               disabled={!!pending || !selected.size}
               onClick={() => void download("xlsx")}
             >
-              {pending === "xlsx" ? "Đang xuất…" : "Xuất XLSX"}
+              {pending === "xlsx" ? "Đang xuất…" : "Xuất Excel"}
             </button>
             <button
               className="secondary-button"

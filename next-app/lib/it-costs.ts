@@ -9,6 +9,7 @@ export const itCategorySeeds = [
   ["fiber", "Internet cáp quang"],
   ["metronet", "Metronet"],
   ["server", "Máy chủ / VPS / Cloud"],
+  ["software", "Phần mềm & bản quyền"],
   ["other", "Khác"],
 ] as const;
 const uuid = z.uuid();
@@ -66,6 +67,7 @@ export const itLineSchema = z
     starts_on: optionalDate,
     expires_on: optionalDate,
     allow_overlap: z.boolean().default(false),
+    remind_days: z.number().int().min(0).max(365).default(30),
   })
   .refine(
     (v) =>
@@ -190,6 +192,7 @@ export const emptyItLine = (): ItLine => ({
   starts_on: "",
   expires_on: "",
   allow_overlap: false,
+  remind_days: 30,
 });
 export function itPeriodHistory(
   p: Pick<ItPeriod, "expires_on" | "status">,

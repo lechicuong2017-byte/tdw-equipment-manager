@@ -202,6 +202,22 @@ await test("Chi phí IT: ghi nhận chi phí + tổng hợp", async () => {
   const sum = await admin.rpc("it_cost_summary", { target_filter: { year: "2026" } });
   assert.equal((sum.data as any).total, 1100000);
 });
+await test("Chi phí IT: dịch vụ, kỳ hạn và gia hạn từ hóa đơn", async () => {
+  const cat = (await admin.from("it_cost_categories").select("id").eq("code", "hosting").single()).data as any;
+  const save = (request_id: string, year: number, service: Record<string, unknown>) => admin.rpc("save_it_cost_entry", { target_data: {
+    request_id, provider: "NCC thử", recognized_on: `${year}-01-01`, description: "", status: "confirmed", payment_status: "unconfirmed",
+    lines: [{ category_id: cat.id, description: "Hosting thử", quantity: 1, unit_price: 100, amount_before_tax: 100, tax_amount: 10, amount_after_tax: 110, starts_on: `${year}-01-01`, expires_on: `${year}-12-31`, remind_days: 45, ...service }] } });
+  const first = await save("9a9b9c9d-1111-4222-8333-444455556701", 2030, { new_service_name: "Hosting thử" });
+  assert.equal(first.error, null, first.error?.message);
+  const service = (await admin.from("it_services").select("id").eq("name", "Hosting thử").single()).data as any;
+  const next = await save("9a9b9c9d-1111-4222-8333-444455556702", 2031, { service_id: service.id });
+  assert.equal(next.error, null, next.error?.message);
+  const periods = (await admin.from("it_service_periods").select("*").eq("service_id", service.id).order("starts_on")).data as any[];
+  assert.deepEqual(periods.map((p) => [p.expires_on, p.remind_days]), [["2030-12-31", 45], ["2031-12-31", 45]]);
+  assert.equal(periods[1].renewed_from_id, periods[0].id);
+  const overview = (await admin.rpc("it_service_overview")).data as any[];
+  assert.equal(overview.find((o) => o.service_id === service.id).last_on, "2031-01-01");
+});
 await test("Kho VPP: không xuất quá tồn", async () => {
   const item = await admin.from("supply_items").insert({ category: "OFFICE_SUPPLY", item_name: "Giấy A4", unit: "Ram" }).select("id").single();
   assert.equal(item.error, null, item.error?.message);

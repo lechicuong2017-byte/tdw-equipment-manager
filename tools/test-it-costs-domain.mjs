@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';import assert from 'node:assert/strict';import
 const require=createRequire(new URL('../next-app/package.json',import.meta.url)),ts=require('typescript'),cache=new Map();
 async function load(name){const source=await fs.readFile(new URL(`../next-app/lib/${name}.ts`,import.meta.url),'utf8');const m={exports:{}};
  const output=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
- new Function('exports','module','require',output)(m.exports,m,id=>id.startsWith('./')?cache.get(id.slice(2)):require(id));cache.set(name,m.exports);return m.exports;}
+ new Function('exports','module','require',output)(m.exports,m,id=>id.startsWith('./')||id.startsWith('@/lib/')?cache.get(id.replace(/^(\.\/|@\/lib\/)/,'')):require(id));cache.set(name,m.exports);return m.exports;}
 const d=await load('it-costs'),p=await load('it-cost-documents');
 for(const [s,n]of [['9.504.000',9504000],['9,504,000',9504000],['229.424',229424],['10,5',10.5],['100000',100000],['9.504.000,50',9504000.5]])assert.equal(p.parseItMoney(s),n);
 assert.equal(p.parseItMoney('12%'),null);assert.equal(p.parseItMoney('01/02/2026'),null);
@@ -22,4 +22,20 @@ const entry={request_id:cat,provider:'Synthetic',recognized_on:'2026-01-01',line
 assert.equal(d.parseItFilter({year:'2026',month:'8',category:cat,service,payment:'paid',page:'2'}).page,2);
 const JSZip=require('jszip'),zip=new JSZip();zip.file('[Content_Types].xml','<Types/>');zip.file('word/document.xml','<document/>');p.checkDocxArchive(await zip.generateAsync({type:'uint8array'}));
 assert.throws(()=>p.checkDocxArchive(new Uint8Array(30)),/không phải/);
-console.log('PASS IT domain: money formats, mixed taxes, four services, unknown fields, source IDs, dates/payment validation and bounded DOCX ZIP.');
+// Hóa đơn điện tử tổng hợp theo vị trí chữ: mô tả nhiều dòng, hai khoản, có và không có ngày bắt đầu.
+await load('format');cache.set('it-cost-documents',p);const inv=await load('it-invoice-parser'),st=await load('it-service-status');
+const items=[];const put=(y,...cells)=>{for(const [x,text]of cells)items.push({s:text,x,y,w:text.length*4.5,h:9});};
+put(20,[200,'HÓA ĐƠN GIÁ TRỊ GIA TĂNG']);put(40,[420,'Ký hiệu (Serial): 1K30ABC']);put(55,[200,'Ngày (Date) 20 tháng (month) 03 năm (year) 2030'],[460,'Số (No.): 777']);
+put(80,[40,'Tên người bán (Seller): CÔNG TY THỬ NGHIỆM']);put(95,[40,'Mã số thuế (Tax code): 0100000001']);put(120,[40,'Tên người mua (Buyer): KHÁCH THỬ']);put(135,[40,'Mã số thuế (Tax code): 0200000002']);
+put(180,[40,'STT'],[120,'Tên hàng hóa, dịch vụ'],[300,'Đơn vị tính'],[370,'Số lượng'],[430,'Đơn giá'],[510,'Thành tiền']);put(195,[45,'1'],[150,'2'],[315,'3'],[385,'4'],[445,'5'],[515,'6=4x5']);
+put(212,[70,'Trả trước MW009990001 12 tháng, tính']);put(218,[45,'1'],[315,'Gói'],[385,'1'],[430,'2.000.000'],[510,'2.000.000']);put(224,[70,'từ ngày 08/04/2030 đến hết ngày 07/04/2031']);
+put(250,[70,'Hosting website thu.invalid (2 năm)'],[45,'2'],[315,'Gói'],[385,'1'],[430,'1.000.000'],[510,'1.000.000']);
+put(280,[300,'Cộng tiền hàng (Total amount): 3.000.000']);put(295,[40,'Thuế suất GTGT (VAT rate): 10%'],[300,'Tiền thuế GTGT (VAT amount): 300.000']);put(310,[300,'Tổng cộng tiền thanh toán (Total payment): 3.300.000']);
+const invoice=inv.parseItInvoice([{ref:'Trang 1',ocr:false,text:inv.layoutRows(items).map(r=>'').join('\n'),items}]);
+assert.equal(invoice.lines.length,2);assert.equal(invoice.lines[0].starts_on,'2030-04-08');assert.equal(invoice.lines[0].expires_on,'2031-04-07');assert.equal(invoice.lines[0].amount_after_tax,2200000);
+assert.ok(!invoice.lines[1].starts_on&&!invoice.lines[1].expires_on,'missing dates must stay blank');assert.equal(invoice.lines[1].months,24);assert.equal(invoice.lines[1].amount_after_tax,1100000);
+assert.equal(inv.addMonthsMinusDay('2028-02-29',12),'2029-02-28');assert.equal(inv.nextDay('2030-12-31'),'2031-01-01');
+const period=(id,starts_on,expires_on)=>({id,service_id:'s',starts_on,expires_on,remind_days:30,status:'active'}),state=(list,today)=>st.itServiceStatus('active',list,today).state;
+const first=period('a','2030-01-01','2030-12-31');assert.equal(state([first],'2030-12-01'),'soon');assert.equal(state([first],'2030-11-30'),'active');assert.equal(state([first],'2030-12-31'),'soon');assert.equal(state([first],'2031-01-01'),'expired');
+assert.equal(state([first,period('b','2031-01-01','2031-12-31')],'2030-12-15'),'active','renewed service must stop reminding');assert.equal(state([],'2030-12-15'),'nodate');assert.equal(st.itServiceStatus('archived',[first],'2031-02-01').state,'stopped');
+console.log('PASS IT domain: money formats, mixed taxes, four services, unknown fields, source IDs, dates/payment validation, bounded DOCX ZIP, positioned e-invoice rows and renewal states.');

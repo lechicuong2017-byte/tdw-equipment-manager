@@ -12,4 +12,5 @@ export async function compareItDocument(){return {saved:null,used:[],candidates:
 export async function findItEntryCandidates(){return {entries:[]};}
 export async function prepareItUpload(id:string){return {path:`synthetic/${id}.docx`,token:"synthetic-only"};}
 export async function registerItDocument(input:{id:string}){return {id:input.id,success:"Đã lưu chứng từ."};}
+export async function discardItUpload(){return {success:""};}
 export function createClient(){return {storage:{from(){return {async uploadToSignedUrl(){return {error:null};},async remove(){return {error:null};}};}}};}
