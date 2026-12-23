@@ -6058,7 +6058,8 @@ a.bk-file:hover { border-color: var(--brand); transform: translateY(-1px); }
 .sq-batch > span { display: flex; flex: 1; flex-direction: column; }
 .sq-batch small { color: var(--ink-soft); font-size: 0.76rem; }
 .sq-export { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.sq-overview-grid { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.sq-overview-grid { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.sq-overview-grid .sq-panel { align-content: start; }
 .sq-todo { display: grid; gap: 0.5rem; list-style: none; margin: 0; padding: 0; }
 .sq-todo li { align-items: flex-start; display: flex; gap: 0.6rem; }
 .sq-todo li > span:last-child { display: flex; flex-direction: column; }
@@ -6095,7 +6096,23 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
   .sq-period { justify-content: flex-start; }
 }
 .sq-table td:first-child strong { display: inline-block; min-width: 200px; }
-.sq-overview-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+/* Bảng "Theo bộ phận": cột đầu chỉ là mã bộ phận, tiêu đề được xuống dòng để đủ chỗ cho cột tiền. */
+.sq-overview-grid .sq-table td:first-child strong { min-width: 0; white-space: nowrap; }
+.sq-overview-grid .table-wrap .sq-table { min-width: 0; }
+.sq-overview-grid .sq-table th { white-space: normal; }
+.sq-overview-grid .sq-table .text-button { white-space: nowrap; }
+@media (max-width: 1400px) { .sq-overview-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+  .sq-overview-grid .sq-table { font-size: 0.74rem; }
+  .sq-overview-grid .sq-table th { font-size: 0.62rem; letter-spacing: 0; }
+  .sq-overview-grid .sq-table th, .sq-overview-grid .sq-table td { padding: 0.45rem 0.2rem; }
+}
+@media (max-width: 480px) {
+  .sq-overview-grid .sq-table { font-size: 0.7rem; }
+  .sq-overview-grid .sq-table th { font-size: 0.56rem; }
+  .sq-overview-grid .sq-table th, .sq-overview-grid .sq-table td { padding: 0.45rem 0.12rem; }
+  .sq-overview-grid .sq-table .text-button { font-size: 0.66rem; padding: 0; white-space: normal; }
+}
 .sq-invoice-lines > td { background: var(--surface-muted); border-top: 0; padding-top: 0; }
 .sq-invoice-lines summary { color: var(--brand); cursor: pointer; font-size: 0.78rem; font-weight: 700; padding: 0.3rem 0; }
 .sq-invoice-lines .sq-table { background: var(--surface); border-radius: 10px; margin-top: 0.35rem; }
