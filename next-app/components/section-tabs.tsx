@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppIcon, type AppIconName } from "@/components/app-icon";
+import { NavDropdown } from "@/components/nav-dropdown";
 
 export type SectionTab = {
   key: string;
@@ -13,7 +14,10 @@ export type SectionTab = {
 
 /** Thanh tab dùng chung cho các trang thiết bị. Tab nằm trên URL nên tải lại hoặc gửi liên kết vẫn đúng tab. */
 export function SectionTabs({ active, label, tabs }: { active: string; label: string; tabs: SectionTab[] }) {
+  const current = tabs.find((tab) => tab.key === active);
+  const alert = tabs.some((tab) => tab.key !== active && tab.alert && (tab.count ?? 0) > 0);
   return (
+    <NavDropdown alert={alert} current={current?.label ?? label} icon={current?.icon}>
     <nav aria-label={label} className="section-tabs">
       {tabs.map((tab) => (
         <Link
@@ -34,5 +38,6 @@ export function SectionTabs({ active, label, tabs }: { active: string; label: st
         </Link>
       ))}
     </nav>
+    </NavDropdown>
   );
 }

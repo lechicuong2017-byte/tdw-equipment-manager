@@ -2,13 +2,37 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { AccessProfile } from "@/lib/types";
 import { logout } from "@/app/(protected)/actions";
 import { AppIcon, type AppIconName } from "@/components/app-icon";
+import { useMenuDisclosure } from "@/components/nav-dropdown";
 
 function can(access: AccessProfile, permission: string) {
   return access.roles.includes("admin") || access.permissions.includes(permission);
+}
+
+const adminNavItems = [
+  { href: "/admin/users", label: "Người dùng", icon: "users", tone: "cyan" },
+  { href: "/admin/settings", label: "Cấu hình", icon: "settings", tone: "amber" },
+  { href: "/admin/audit", label: "Nhật ký", icon: "timeline", tone: "violet" },
+  { href: "/admin/health", label: "Trạng thái", icon: "health", tone: "green" },
+  { href: "/admin/backups", label: "Sao lưu", icon: "archive", tone: "blue" },
+] as const;
+
+/** Mục khớp với trang đang mở: ưu tiên đúng section/tab trên URL, sau đó tới đường dẫn dài nhất. */
+function activeHref(hrefs: string[], pathname: string, search: URLSearchParams) {
+  const view = search.get("section") ?? search.get("tab");
+  const isDefaultView = !view || view === "overview" || !pathname.match(/^\/(vehicles|supplies|it-costs)$/);
+  const exact = hrefs.find((href) => {
+    const [path, query] = href.split("?");
+    return Boolean(query) && path === pathname && [...new URLSearchParams(query)].every(([key, value]) => search.get(key) === value);
+  });
+  if (exact) return exact;
+  if (!isDefaultView) return undefined;
+  return hrefs
+    .filter((href) => !/[?#]/.test(href) && (pathname === href || pathname.startsWith(`${href}/`)))
+    .sort((a, b) => b.length - a.length)[0];
 }
 
 const equipmentNavItems: ReadonlyArray<{
@@ -61,6 +85,8 @@ const supplyNavItems: ReadonlyArray<{
 
 export function Sidebar({ access }: { access: AccessProfile }) {
   const pathname = usePathname();
+  const search = useSearchParams();
+  const { open, setOpen, rootRef, toggleRef, closeOnLink } = useMenuDisclosure<HTMLElement>();
   const isAdminArea = pathname.startsWith("/admin");
   const isAccountArea = pathname.startsWith("/account");
   const isVehicleModule = pathname.startsWith("/vehicles");
@@ -85,6 +111,8 @@ export function Sidebar({ access }: { access: AccessProfile }) {
     { href: "/surveys/new", label: "Tạo khảo sát", icon: "assets" as const, permission: "surveys.manage", tone: "cyan" },
   ];
   const navItems = isItModule ? itNavItems : isSurveyModule ? surveyNavItems : isTelecomModule ? telecomNavItems : isVehicleModule ? vehicleNavItems : isSupplyModule ? supplyNavItems : equipmentNavItems;
+  const visibleNavItems = navItems.filter((item) => can(access, item.permission));
+  const current = activeHref([...visibleNavItems, ...adminNavItems].map((item) => item.href), pathname, search);
   const initials = (access.full_name || access.email)
     .split(/\s+/)
     .filter(Boolean)
@@ -93,7 +121,7 @@ export function Sidebar({ access }: { access: AccessProfile }) {
     .join("");
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${open ? "is-open" : ""}`} ref={rootRef}>
       <div className="sidebar-brand">
         <Image
           alt="TDW — Better Service For Life"
@@ -106,6 +134,28 @@ export function Sidebar({ access }: { access: AccessProfile }) {
         <small>{isItModule ? "IT Cost Manager" : isAdminArea ? "System Administration" : isAccountArea ? "Account Settings" : isSurveyModule ? "Survey Manager" : isTelecomModule ? "Telecom Manager" : isVehicleModule ? "Vehicle Manager" : isSupplyModule ? "Supply Manager" : "Equipment Manager"}</small>
       </div>
 
+      {/* Chỉ hiện trên điện thoại; máy tính dùng menu dọc bên trái như cũ */}
+      <div className="sidebar-mobile-actions">
+        <Link className="sidebar-mobile-switch" href="/modules">
+          <AppIcon name="dashboard" size={18} />
+          Đổi phân hệ
+        </Link>
+        <button
+          aria-controls="sidebar-panel"
+          aria-expanded={open}
+          aria-label={open ? "Đóng menu" : "Mở menu"}
+          className="sidebar-mobile-toggle"
+          onClick={() => setOpen((value) => !value)}
+          ref={toggleRef}
+          type="button"
+        >
+          <svg aria-hidden="true" fill="none" height="22" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width="22">
+            {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+          </svg>
+        </button>
+      </div>
+
+      <div className="sidebar-panel" id="sidebar-panel" onClick={closeOnLink}>
       <nav aria-label="Điều hướng chính">
         <Link className="module-switch-link" href="/modules">
           <span className="nav-icon nav-icon-rose"><AppIcon name="dashboard" /></span>
@@ -114,10 +164,8 @@ export function Sidebar({ access }: { access: AccessProfile }) {
         {!isAdminArea && !isAccountArea ? (
           <>
             <p className="nav-label">QUẢN LÝ</p>
-            {navItems
-              .filter((item) => can(access, item.permission))
-              .map((item) => (
-                <Link href={item.href} key={item.href}>
+            {visibleNavItems.map((item) => (
+                <Link aria-current={item.href === current ? "page" : undefined} href={item.href} key={item.href}>
                   <span className={`nav-icon nav-icon-${item.tone}`}><AppIcon name={item.icon} /></span>
                   {item.label}
                 </Link>
@@ -128,18 +176,19 @@ export function Sidebar({ access }: { access: AccessProfile }) {
         {isAccountArea ? (
           <>
             <p className="nav-label">TÀI KHOẢN</p>
-            <Link href="/account"><span className="nav-icon nav-icon-cyan"><AppIcon name="settings" /></span>Tài khoản & mật khẩu</Link>
+            <Link aria-current="page" href="/account"><span className="nav-icon nav-icon-cyan"><AppIcon name="settings" /></span>Tài khoản & mật khẩu</Link>
           </>
         ) : null}
 
         {isAdminArea && access.roles.includes("admin") ? (
           <>
             <p className="nav-label">HỆ THỐNG</p>
-            <Link href="/admin/users"><span className="nav-icon nav-icon-cyan"><AppIcon name="users" /></span>Người dùng</Link>
-            <Link href="/admin/settings"><span className="nav-icon nav-icon-amber"><AppIcon name="settings" /></span>Cấu hình</Link>
-            <Link href="/admin/audit"><span className="nav-icon nav-icon-violet"><AppIcon name="timeline" /></span>Nhật ký</Link>
-            <Link href="/admin/health"><span className="nav-icon nav-icon-green"><AppIcon name="health" /></span>Trạng thái</Link>
-            <Link href="/admin/backups"><span className="nav-icon nav-icon-blue"><AppIcon name="archive" /></span>Sao lưu</Link>
+            {adminNavItems.map((item) => (
+              <Link aria-current={item.href === current ? "page" : undefined} href={item.href} key={item.href}>
+                <span className={`nav-icon nav-icon-${item.tone}`}><AppIcon name={item.icon} /></span>
+                {item.label}
+              </Link>
+            ))}
           </>
         ) : null}
       </nav>
@@ -161,6 +210,7 @@ export function Sidebar({ access }: { access: AccessProfile }) {
         <form action={logout}>
           <button aria-label="Đăng xuất" title="Đăng xuất" type="submit"><AppIcon name="logout" size={18} /></button>
         </form>
+      </div>
       </div>
     </aside>
   );

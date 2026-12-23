@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { NavDropdown } from "@/components/nav-dropdown";
 import { AppIcon, type AppIconName } from "@/components/app-icon";
 import { ConfirmAction, ModalPage, ModalTrigger } from "@/components/app-modal";
 import { DepartmentEditor } from "@/components/department-editor";
@@ -227,6 +228,7 @@ export default async function EquipmentSettingsPage({ searchParams }: PageProps)
       ) : null}
 
       <div className="eqcfg-layout">
+        <NavDropdown current={current.label} icon={current.icon}>
         <nav aria-label="Danh mục cấu hình" className="eqcfg-nav panel">
           {tabGroups.map((group) => (
             <div className="eqcfg-nav-group" key={group.title}>
@@ -249,6 +251,7 @@ export default async function EquipmentSettingsPage({ searchParams }: PageProps)
             </div>
           ))}
         </nav>
+        </NavDropdown>
 
         <section className="eqcfg-main panel">
           <header className={`eqcfg-head tone-${current.tone}`}>

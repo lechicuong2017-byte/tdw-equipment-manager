@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { can, requireModuleAccess } from "@/lib/auth";
 import { PageHeader } from "@/components/page-header";
+import { NavDropdown } from "@/components/nav-dropdown";
 import { AppIcon } from "@/components/app-icon";
 import { ModalTrigger } from "@/components/app-modal";
 import {
@@ -213,6 +214,10 @@ export default async function ItCostsPage({
           </>
         }
       />
+      <NavDropdown
+        current={tabs.find(([key]) => key === (tab === "documents" ? "costs" : tab))?.[1] ?? "Chi phí CNTT"}
+        icon={tab === "overview" ? "server" : tab === "reports" ? "reports" : tab === "categories" ? "settings" : tab === "services" ? "timeline" : "assets"}
+      >
       <nav className="it-tabs" aria-label="Các mục chi phí CNTT">
         {tabs
           .filter((t) => t[0] !== "documents" && (t[0] !== "categories" || settings))
@@ -239,6 +244,7 @@ export default async function ItCostsPage({
             </Link>
           ))}
       </nav>
+      </NavDropdown>
       {["costs", "reports", "documents"].includes(tab) ? (
         <form
           key={`${tab}:${JSON.stringify(filter)}`}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppIcon, type AppIconName } from "@/components/app-icon";
+import { NavDropdown } from "@/components/nav-dropdown";
 
 type VehicleNavSection = "overview" | "fleet" | "inspections" | "insurance" | "repairs" | "fuel" | "tolls" | "settings" | "reports";
 
@@ -16,9 +17,12 @@ const items: { key: VehicleNavSection; label: string; icon: AppIconName; href: s
 ];
 
 export function VehicleModuleNav({ active }: { active: VehicleNavSection }) {
+  const current = items.find((item) => item.key === active);
   return (
+    <NavDropdown current={current?.label ?? "Quản lý xe"} icon={current?.icon}>
     <nav className="vehicle-tabs" aria-label="Mục quản lý xe">
-      {items.map((item) => <Link className={active === item.key ? "active" : ""} href={item.href} key={item.key}><span className="vehicle-tab-icon"><AppIcon name={item.icon} size={18} /></span><span>{item.label}</span></Link>)}
+      {items.map((item) => <Link aria-current={active === item.key ? "page" : undefined} className={active === item.key ? "active" : ""} href={item.href} key={item.key}><span className="vehicle-tab-icon"><AppIcon name={item.icon} size={18} /></span><span>{item.label}</span></Link>)}
     </nav>
+    </NavDropdown>
   );
 }

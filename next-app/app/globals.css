@@ -6229,3 +6229,64 @@ td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700
 .sq-cost-note { min-height: 32px; min-width: 260px; padding: 0 0.5rem; width: 100%; }
 .sq-cost-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .sq-cost-actions p { flex: 1 1 280px; margin: 0; }
+
+/* ── Menu trên điện thoại: đầu trang cố định + menu dọc xổ xuống (mọi phân hệ) ── */
+.sidebar-panel, .nav-drop, .nav-drop-panel { display: contents; }
+.sidebar-mobile-actions, .nav-drop-toggle { display: none; }
+@media (max-width: 760px) {
+  html { scroll-padding-top: 88px; }
+  .sidebar { align-items: center; background: linear-gradient(165deg, #0b2436, #10293c); border-radius: 18px; box-shadow: 0 12px 30px rgba(8, 30, 46, 0.24); flex-direction: row; gap: 0.6rem; justify-content: space-between; padding: 0.6rem 0.7rem; position: sticky; top: 8px; z-index: 60; }
+  .sidebar-brand { gap: 0.25rem; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .sidebar-brand small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-logo { border-radius: 8px; padding: 0.22rem 0.35rem; width: 86px; }
+  .sidebar-brand small { font-size: 0.56rem; letter-spacing: 0.05em; white-space: nowrap; }
+  .sidebar-mobile-actions { align-items: center; display: flex; flex: none; gap: 0.45rem; }
+  .sidebar-mobile-switch, .sidebar-mobile-toggle { align-items: center; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 12px; color: #fff; display: inline-flex; font-size: 0.82rem; font-weight: 700; gap: 0.45rem; height: 44px; justify-content: center; white-space: nowrap; }
+  .sidebar-mobile-switch { padding: 0 0.8rem; }
+  .sidebar-mobile-switch svg { color: #f38fa8; flex: none; }
+  .sidebar-mobile-toggle { cursor: pointer; padding: 0; width: 44px; }
+  .sidebar-mobile-toggle[aria-expanded="true"] { background: #fff; color: #0b2436; }
+  .sidebar-mobile-switch:focus-visible, .sidebar-mobile-toggle:focus-visible { outline: 2px solid #59d3df; outline-offset: 2px; }
+
+  .sidebar-panel { background: #10293c; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 18px; box-shadow: 0 24px 60px rgba(8, 30, 46, 0.42); display: none; left: 0; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; overscroll-behavior: contain; padding: 0.8rem; position: absolute; right: 0; top: calc(100% + 8px); }
+  .sidebar.is-open .sidebar-panel { animation: menu-drop 160ms ease; display: block; }
+  .sidebar nav { display: grid; }
+  .sidebar nav .module-switch-link { display: none; }
+  .sidebar nav .nav-label { margin: 0.2rem 0 0.35rem 0.75rem; }
+  .sidebar nav a { font-size: 0.95rem; min-height: 48px; }
+  .sidebar nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.12); color: #fff; }
+  .sidebar-user { display: grid; margin-top: 0.7rem; padding: 0.8rem 0.25rem 0; }
+  .sidebar-user strong { font-size: 0.85rem; }
+  .sidebar-user small { font-size: 0.72rem; }
+  .sidebar-user button, .sidebar-account-button { height: 44px; justify-content: center; width: 44px; }
+
+  .app-topbar .notif { position: static; }
+  .app-topbar .notif-panel { left: 0; width: auto; }
+
+  .nav-drop { display: block; margin-bottom: 1.25rem; min-width: 0; position: relative; z-index: 30; }
+  .it-cost-page > .nav-drop, .telecom-workspace > .nav-drop, .eqcfg-layout > .nav-drop { margin-bottom: 0; }
+  .nav-drop-toggle { align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 24px rgba(15, 37, 55, 0.06); color: var(--ink); cursor: pointer; display: flex; font: inherit; gap: 0.75rem; min-height: 58px; padding: 0.5rem 1rem 0.5rem 0.6rem; text-align: left; width: 100%; }
+  .nav-drop-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .nav-drop.is-open .nav-drop-toggle { border-color: var(--brand); }
+  .nav-drop-icon { align-items: center; background: linear-gradient(135deg, #e2f4f8, #d8eef5); border-radius: 11px; color: var(--brand-dark); display: inline-flex; flex: none; height: 40px; justify-content: center; width: 40px; }
+  .nav-drop-copy { display: grid; flex: 1; line-height: 1.25; min-width: 0; }
+  .nav-drop-copy small { color: var(--ink-soft); font-size: 0.7rem; }
+  .nav-drop-copy strong { font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-drop-alert { background: var(--red); border-radius: 50%; flex: none; height: 9px; width: 9px; }
+  .nav-drop-chevron { border-bottom: 2px solid var(--ink-soft); border-right: 2px solid var(--ink-soft); flex: none; height: 9px; margin-top: -4px; transform: rotate(45deg); transition: transform 160ms ease; width: 9px; }
+  .nav-drop.is-open .nav-drop-chevron { margin-top: 4px; transform: rotate(225deg); }
+
+  .app-main:has(.nav-drop.is-open) { overflow: visible; }
+  .nav-drop-panel { display: none; }
+  .nav-drop.is-open .nav-drop-panel { animation: menu-drop 160ms ease; display: block; left: 0; position: absolute; right: 0; top: calc(100% + 6px); }
+  .nav-drop .nav-drop-panel > nav { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 60px rgba(15, 37, 55, 0.24); display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0.2rem; margin: 0; overflow: visible; padding: 0.45rem; position: static; white-space: normal; }
+  .nav-drop .nav-drop-panel > nav a { flex: none; font-size: 0.92rem; justify-content: flex-start; min-height: 48px; min-width: 0; padding: 0 0.85rem; text-align: left; white-space: normal; width: 100%; }
+  .nav-drop .nav-drop-panel > .telecom-nav a { align-items: center; border-radius: 11px; display: flex; }
+  .nav-drop .nav-drop-panel > nav a.nav-drop-hide { display: none; }
+  .nav-drop .section-tabs-count { margin-left: auto; }
+  .nav-drop .eqcfg-nav-group { flex-direction: column; }
+  .nav-drop .eqcfg-nav-title { display: block; margin-top: 0.5rem; }
+  .nav-drop .nav-drop-panel .eqcfg-nav-link { grid-template-columns: 34px minmax(0, 1fr) auto; padding: 0.4rem 0.6rem; }
+}
+@keyframes menu-drop { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .sidebar.is-open .sidebar-panel, .nav-drop.is-open .nav-drop-panel { animation: none; } }

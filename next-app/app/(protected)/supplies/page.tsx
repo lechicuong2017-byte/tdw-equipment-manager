@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Fragment } from "react";
+import { NavDropdown } from "@/components/nav-dropdown";
 import { AppIcon, type AppIconName } from "@/components/app-icon";
 import { ConfirmAction } from "@/components/app-modal";
 import { ListPagination, parsePage } from "@/components/list-pagination";
@@ -104,13 +105,15 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   );
 
   const nav = (
+    <NavDropdown current={meta.label} icon={meta.icon}>
     <nav aria-label="Phân hệ VPP & DCVS" className="vehicle-tabs supply-tabs">
       {sections.map((item) => (
-        <Link className={section === item.key ? "active" : ""} href={`/supplies?section=${item.key}&year=${year}&quarter=${quarter}`} key={item.key}>
+        <Link aria-current={section === item.key ? "page" : undefined} className={section === item.key ? "active" : ""} href={`/supplies?section=${item.key}&year=${year}&quarter=${quarter}`} key={item.key}>
           <span className="vehicle-tab-icon"><AppIcon name={item.icon} size={19} /></span>{item.label}
         </Link>
       ))}
     </nav>
+    </NavDropdown>
   );
 
   const periodBar = section === "prices" ? null : (
