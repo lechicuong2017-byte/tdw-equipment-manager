@@ -8,6 +8,7 @@ import {
 } from "@/app/(protected)/maintenance/actions";
 import { ActionStateToast } from "@/components/action-toast";
 import { AppModal } from "@/components/app-modal";
+import { MoneyInput } from "@/components/money-input";
 
 type EditableMaintenanceLog = {
   id: string;
@@ -113,7 +114,7 @@ export function MaintenanceLogEditor({
           <div className="inline-fields">
             <label>
               Chi phí
-              <input defaultValue={log.cost} min={0} name="cost" step={1000} type="number" />
+              <MoneyInput defaultValue={log.cost} name="cost" />
             </label>
             <label>
               Bảo hành thêm (tháng)

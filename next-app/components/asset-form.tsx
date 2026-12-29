@@ -19,6 +19,7 @@ import type {
   ResponsibleUser,
   Setting,
 } from "@/lib/types";
+import { MoneyInput } from "@/components/money-input";
 
 const initialState: AssetFormState = {};
 
@@ -259,7 +260,7 @@ export function AssetForm({
         </p>
         <label>
           Đơn giá
-          <input defaultValue={asset?.unit_price ?? 0} min={0} name="unit_price" step="1000" type="number" />
+          <MoneyInput defaultValue={asset?.unit_price ?? 0} name="unit_price" />
         </label>
         <label>
           Năm mua

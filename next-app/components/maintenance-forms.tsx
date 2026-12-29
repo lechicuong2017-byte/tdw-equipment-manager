@@ -11,6 +11,7 @@ import { ModalTrigger } from "@/components/app-modal";
 import { ImageFilePicker } from "@/components/image-file-picker";
 import { normalizeSearchText } from "@/lib/search";
 import { groupBy } from "@/lib/collections";
+import { MoneyInput } from "@/components/money-input";
 
 type AssetOption = {
   id: string;
@@ -635,7 +636,7 @@ export function MaintenanceForms({
         <div className="inline-fields">
           <label>
             {selectedLogAssetCount > 1 ? "Chi phí mỗi thiết bị" : "Chi phí"}
-            <input defaultValue={0} min={0} name="cost" step={1000} type="number" />
+            <MoneyInput defaultValue={0} name="cost" />
           </label>
           <label>
             Bảo hành thêm (tháng)

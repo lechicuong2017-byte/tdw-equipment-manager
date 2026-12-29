@@ -6,6 +6,7 @@ import {
   useActionToast,
 } from "@/components/action-toast";
 import { AppModal, ModalTrigger } from "@/components/app-modal";
+import { MoneyInput } from "@/components/money-input";
 import { ItProviderField } from "@/components/it-providers";
 import { useRouter } from "next/navigation";
 import {
@@ -586,70 +587,30 @@ export function ItLineEditor({
               </label>
               <label>
                 Đơn giá tham khảo
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={l.unit_price ?? ""}
-                  onChange={(e) =>
-                    patch(i, {
-                      unit_price:
-                        e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
+                <MoneyInput
+                  value={l.unit_price ?? null}
+                  onValueChange={(value) => patch(i, { unit_price: value })}
                 />
               </label>
               <label>
                 Tiền trước thuế
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={
-                    Number.isFinite(l.amount_before_tax)
-                      ? l.amount_before_tax
-                      : ""
-                  }
-                  onChange={(e) =>
-                    patch(i, {
-                      amount_before_tax:
-                        e.target.value === "" ? NaN : Number(e.target.value),
-                    })
-                  }
+                <MoneyInput
+                  value={l.amount_before_tax}
+                  onValueChange={(value) => patch(i, { amount_before_tax: value ?? NaN })}
                 />
               </label>
               <label>
                 Tiền VAT
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={Number.isFinite(l.tax_amount) ? l.tax_amount : ""}
-                  onChange={(e) =>
-                    patch(i, {
-                      tax_amount:
-                        e.target.value === "" ? NaN : Number(e.target.value),
-                    })
-                  }
+                <MoneyInput
+                  value={l.tax_amount}
+                  onValueChange={(value) => patch(i, { tax_amount: value ?? NaN })}
                 />
               </label>
               <label>
                 Tiền sau thuế
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={
-                    Number.isFinite(l.amount_after_tax)
-                      ? l.amount_after_tax
-                      : ""
-                  }
-                  onChange={(e) =>
-                    patch(i, {
-                      amount_after_tax:
-                        e.target.value === "" ? NaN : Number(e.target.value),
-                    })
-                  }
+                <MoneyInput
+                  value={l.amount_after_tax}
+                  onValueChange={(value) => patch(i, { amount_after_tax: value ?? NaN })}
                 />
               </label>
             </div>

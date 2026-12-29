@@ -7,6 +7,7 @@ import {
 } from "@/app/(protected)/assets/actions";
 import { ActionStateToast, ActionSuccessBoundary } from "@/components/action-toast";
 import { AppModal } from "@/components/app-modal";
+import { MoneyInput } from "@/components/money-input";
 
 type LiquidationAssetOption = {
   id: string;
@@ -89,7 +90,7 @@ export function AssetLiquidationAction({
         </label>
         <label>
           Giá trị thu hồi
-          <input min={0} name="recovery_value" placeholder="0" step="1000" type="number" />
+          <MoneyInput name="recovery_value" placeholder="0" />
         </label>
         <label className="span-2">
           Lý do thanh lý *

@@ -6052,7 +6052,18 @@ a.bk-file:hover { border-color: var(--brand); transform: translateY(-1px); }
 .sq-table tr.is-promo td { color: var(--ink-soft); }
 .sq-note { color: var(--ink-soft); font-size: 0.78rem; max-width: 260px; white-space: pre-line; }
 .sq-input-num { min-height: 32px; padding: 0 0.4rem; text-align: right; width: 76px; }
-.sq-input-money { min-height: 32px; padding: 0 0.4rem; text-align: right; width: 110px; }
+.sq-input-money { width: 148px; }
+.sq-table .num .sq-input-money { margin-left: auto; }
+
+/* Ô nhập tiền dùng chung (components/money-input.tsx) */
+.money-input { position: relative; }
+.money-input > input { font-variant-numeric: tabular-nums; width: 100%; }
+.money-input > input[type="text"] { padding-right: 3rem; }
+.money-input > span { color: var(--ink-soft); font-size: 0.7rem; font-weight: 750; pointer-events: none; position: absolute; right: 0.7rem; top: 50%; transform: translateY(-50%); }
+.money-input.sq-input-money > input[type="text"] { height: 32px; min-height: 32px; padding: 0 2.5rem 0 0.4rem; text-align: right; }
+.sq-form-grid .money-input > input[type="text"] { padding: 0.45rem 2.4rem 0.45rem 0.5rem; }
+.sq-form-grid .money-input > span { font-size: 0.62rem; right: 0.45rem; }
+.money-input.sq-input-money > span { font-size: 0.62rem; right: 0.45rem; }
 .sq-input-dept { font-size: 0.8rem; min-height: 32px; padding: 0.3rem 0.45rem; resize: vertical; width: 170px; }
 .sq-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; }
 .sq-chip { background: var(--surface-muted); border: 1px solid var(--line); border-radius: 999px; font-size: 0.72rem; font-weight: 700; padding: 0.08rem 0.45rem; white-space: nowrap; }

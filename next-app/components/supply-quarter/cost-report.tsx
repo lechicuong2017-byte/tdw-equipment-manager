@@ -4,19 +4,15 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveCostEntriesAction } from "@/app/(protected)/supplies/quarter-actions";
 import { quarterLabel, yearLabel, type CostReport, type CostRow } from "@/lib/supply-quarter/cost-report";
+import { MoneyInput } from "@/components/money-input";
 
-type Draft = { vpp: string; dcvs: string; note: string };
+type Draft = { vpp: number | null; dcvs: number | null; note: string };
 const money = (value: number) => Math.round(value).toLocaleString("vi-VN");
 const cell = (value: number | null) => (value === null ? "—" : money(value));
 const keyOf = (row: CostRow) => `${row.year}-${row.quarter}`;
-const formatInput = (value: string) => {
-  const digits = value.replace(/\D/g, "").slice(0, 12);
-  return digits ? Number(digits).toLocaleString("vi-VN") : "";
-};
-const parseInput = (value: string) => (value ? Number(value.replace(/\D/g, "")) : null);
 const toDraft = (row: CostRow): Draft => ({
-  vpp: row.entry.vpp === null ? "" : money(row.entry.vpp),
-  dcvs: row.entry.dcvs === null ? "" : money(row.entry.dcvs),
+  vpp: row.entry.vpp === null ? null : Math.round(row.entry.vpp),
+  dcvs: row.entry.dcvs === null ? null : Math.round(row.entry.dcvs),
   note: row.entry.note,
 });
 const NOTES = ["Có mua mực in màu HĐQT", "Có mua mực in màu HĐQT và ĐHĐCĐ", "Không mua mực in màu HĐQT"];
@@ -35,7 +31,7 @@ export function CostReportTable({ report, canEdit }: { report: CostReport; canEd
     setError("");
     const changed = rows.flatMap((row) => {
       const draft = drafts[keyOf(row)];
-      const next = { vpp: parseInput(draft.vpp), dcvs: parseInput(draft.dcvs), note: draft.note.trim() };
+      const next = { vpp: draft.vpp, dcvs: draft.dcvs, note: draft.note.trim() };
       const same = next.vpp === row.entry.vpp && next.dcvs === row.entry.dcvs && next.note === row.entry.note;
       return same ? [] : [{ year: row.year, quarter: row.quarter, ...next }];
     });
@@ -50,11 +46,11 @@ export function CostReportTable({ report, canEdit }: { report: CostReport; canEd
   const amount = (row: CostRow, field: "vpp" | "dcvs", label: string) => {
     if (drafts) {
       return (
-        <input
+        <MoneyInput
           aria-label={`${label} ${quarterLabel(row.year, row.quarter)}`}
           className="sq-input-money"
-          inputMode="numeric"
-          onChange={(event) => change(keyOf(row), { [field]: formatInput(event.target.value) })}
+          decimals={0}
+          onValueChange={(value) => change(keyOf(row), { [field]: value })}
           placeholder={row.invoice ? money(row.invoice[field]) : ""}
           value={drafts[keyOf(row)][field]}
         />

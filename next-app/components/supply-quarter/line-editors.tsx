@@ -12,6 +12,7 @@ import {
 import { parseDepartments } from "@/lib/supply-quarter/matching";
 import { defaultApproved, formatDepartments, sumQty } from "@/lib/supply-quarter/proposal-line";
 import type { Invoice, InvoiceLine, ProposalLine } from "@/lib/supply-quarter/service";
+import { MoneyInput } from "@/components/money-input";
 
 const money = (value: number) => Math.round(value).toLocaleString("vi-VN");
 type Option = { id: string; name: string; category: string };
@@ -72,7 +73,7 @@ function ProposalLineForm({ proposalId, line, nextLineNo, close }: { proposalId:
     qtyOrder: String(line?.qtyOrder ?? ""),
     departmentsText: line?.departmentsText ?? "",
     approvedText: initialApproved,
-    unitPrice: String(line?.unitPrice ?? ""),
+    unitPrice: line?.unitPrice ?? null,
     approval: line?.approval ?? "Duyệt mua",
     note: line?.note ?? "",
     deviationNote: line?.deviationNote ?? "",
@@ -102,7 +103,7 @@ function ProposalLineForm({ proposalId, line, nextLineNo, close }: { proposalId:
           qtyProposed: num(form.qtyProposed) || qtyOrder,
           qtyStock: num(form.qtyStock),
           qtyOrder,
-          unitPrice: num(form.unitPrice),
+          unitPrice: form.unitPrice ?? 0,
           lineNo: num(form.lineNo),
         }), close);
       }}
@@ -114,8 +115,8 @@ function ProposalLineForm({ proposalId, line, nextLineNo, close }: { proposalId:
         <label><span>SL đề xuất</span><input inputMode="decimal" onChange={set("qtyProposed")} value={form.qtyProposed} /></label>
         <label><span>Tồn</span><input inputMode="decimal" onChange={set("qtyStock")} value={form.qtyStock} /></label>
         <label><span>SL duyệt mua *</span><input inputMode="decimal" onChange={set("qtyOrder")} required value={form.qtyOrder} /></label>
-        <label><span>Đơn giá (đã thuế)</span><input inputMode="decimal" onChange={set("unitPrice")} value={form.unitPrice} /></label>
-        <label className="span-2"><span>Dự kiến</span><input disabled value={`${money(qtyOrder * num(form.unitPrice))} đ`} /></label>
+        <label><span>Đơn giá (đã thuế)</span><MoneyInput onValueChange={(unitPrice) => setForm((current) => ({ ...current, unitPrice }))} value={form.unitPrice} /></label>
+        <label className="span-2"><span>Dự kiến</span><input disabled value={`${money(qtyOrder * (form.unitPrice ?? 0))} VNĐ`} /></label>
         <label className="span-3">
           <span>Bộ phận đề nghị (vd. HCNS 9 · TCKT 15)</span>
           <textarea onChange={set("departmentsText")} rows={4} value={form.departmentsText} />
@@ -196,13 +197,13 @@ function InvoiceLineForm({ invoiceId, line, options, close }: { invoiceId: strin
     name: line?.name ?? "",
     unit: line?.unit ?? "",
     quantity: String(line?.quantity ?? ""),
-    unitPriceWithVat: String(line?.unitPriceWithVat ?? ""),
+    unitPriceWithVat: line?.unitPriceWithVat ?? null,
     vat: line?.vatRate === null || line?.vatRate === undefined ? (line ? "" : "8") : String(Math.round(line.vatRate * 100)),
     promotional: line?.promotional ?? false,
     proposalLineId: line?.proposalLineId ?? "",
   });
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm((current) => ({ ...current, [key]: event.target.value }));
-  const total = num(form.quantity) * (form.promotional ? 0 : num(form.unitPriceWithVat));
+  const total = num(form.quantity) * (form.promotional ? 0 : form.unitPriceWithVat ?? 0);
   return (
     <form
       className="sq-form"
@@ -212,7 +213,7 @@ function InvoiceLineForm({ invoiceId, line, options, close }: { invoiceId: strin
           name: form.name,
           unit: form.unit,
           quantity: num(form.quantity),
-          unitPriceWithVat: num(form.unitPriceWithVat),
+          unitPriceWithVat: form.unitPriceWithVat ?? 0,
           vatRate: form.vat === "" ? null : num(form.vat) / 100,
           promotional: form.promotional,
           proposalLineId: form.proposalLineId || null,
@@ -223,9 +224,9 @@ function InvoiceLineForm({ invoiceId, line, options, close }: { invoiceId: strin
         <label className="span-5"><span>Tên hàng trên hoá đơn *</span><input autoFocus onChange={set("name")} required value={form.name} /></label>
         <label className="span-1"><span>ĐVT</span><input onChange={set("unit")} value={form.unit} /></label>
         <label><span>Số lượng *</span><input inputMode="decimal" onChange={set("quantity")} required value={form.quantity} /></label>
-        <label className="span-2"><span>Đơn giá gồm thuế</span><input disabled={form.promotional} inputMode="decimal" onChange={set("unitPriceWithVat")} value={form.promotional ? "0" : form.unitPriceWithVat} /></label>
+        <label className="span-2"><span>Đơn giá gồm thuế</span><MoneyInput disabled={form.promotional} onValueChange={(unitPriceWithVat) => setForm((current) => ({ ...current, unitPriceWithVat }))} value={form.promotional ? 0 : form.unitPriceWithVat} /></label>
         <label><span>Thuế suất %</span><input inputMode="decimal" onChange={set("vat")} placeholder="8" value={form.vat} /></label>
-        <label className="span-2"><span>Thành tiền gồm thuế</span><input disabled value={`${money(total)} đ`} /></label>
+        <label className="span-2"><span>Thành tiền gồm thuế</span><input disabled value={`${money(total)} VNĐ`} /></label>
         <label className="span-4">
           <span>Ghép với mặt hàng đề xuất</span>
           <select disabled={form.promotional} onChange={set("proposalLineId")} value={form.proposalLineId}>
@@ -297,7 +298,7 @@ function InvoiceHeaderForm({ invoice, close }: { invoice: Parameters<typeof Invo
     invoiceSerial: invoice.invoiceSerial,
     invoiceNo: invoice.invoiceNo,
     invoiceDate: invoice.invoiceDate ? invoice.invoiceDate.slice(0, 10) : "",
-    totalAmount: String(invoice.totalAmount ?? ""),
+    totalAmount: (invoice.totalAmount ?? null) as number | null,
   });
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm((current) => ({ ...current, [key]: event.target.value }));
   return (
@@ -305,7 +306,7 @@ function InvoiceHeaderForm({ invoice, close }: { invoice: Parameters<typeof Invo
       className="sq-form"
       onSubmit={(event) => {
         event.preventDefault();
-        run(() => saveInvoiceHeaderAction(invoice.id, { ...form, invoiceDate: form.invoiceDate || null, totalAmount: form.totalAmount === "" ? null : num(form.totalAmount) }), close);
+        run(() => saveInvoiceHeaderAction(invoice.id, { ...form, invoiceDate: form.invoiceDate || null, totalAmount: form.totalAmount }), close);
       }}
     >
       <div className="sq-form-grid">
@@ -314,7 +315,7 @@ function InvoiceHeaderForm({ invoice, close }: { invoice: Parameters<typeof Invo
         <label className="span-2"><span>Ký hiệu</span><input onChange={set("invoiceSerial")} value={form.invoiceSerial} /></label>
         <label className="span-2"><span>Số hoá đơn</span><input onChange={set("invoiceNo")} value={form.invoiceNo} /></label>
         <label className="span-2"><span>Ngày hoá đơn</span><input onChange={set("invoiceDate")} type="date" value={form.invoiceDate} /></label>
-        <label className="span-2"><span>Tổng tiền thanh toán</span><input inputMode="decimal" onChange={set("totalAmount")} value={form.totalAmount} /></label>
+        <label className="span-2"><span>Tổng tiền thanh toán</span><MoneyInput onValueChange={(totalAmount) => setForm((current) => ({ ...current, totalAmount }))} value={form.totalAmount} /></label>
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="sq-actions">

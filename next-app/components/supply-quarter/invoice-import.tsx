@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { checkExistingInvoices, saveInvoicesAction } from "@/app/(protected)/supplies/quarter-actions";
 import { parseInvoiceText, type ParsedInvoice, type PdfPageText } from "@/lib/supply-invoice-parser";
 import { bestMatch, itemKey, rankCandidates, suggestSplit, type SplitPart } from "@/lib/supply-quarter/matching";
+import { MoneyInput } from "@/components/money-input";
 
 type Candidate = { id: string; name: string; key: string; category?: string; unit: string; qtyOrder: number; unitPrice: number };
 type DraftLine = ParsedInvoice["lines"][number] & { proposalLineId: string | null; score: number | null; removed?: boolean; splitFrom?: string };
@@ -373,7 +374,7 @@ export function InvoiceImport({
                         </td>
                         <td>{line.unit}</td>
                         <td className="num">
-                          <input className="sq-input-money" min={0} onChange={(event) => updateLine(invoiceIndex, lineIndex, { unitPriceWithVat: Number(event.target.value) || 0 })} type="number" value={line.unitPriceWithVat} />
+                          <MoneyInput aria-label={`Đơn giá gồm thuế ${line.name}`} className="sq-input-money" onValueChange={(value) => updateLine(invoiceIndex, lineIndex, { unitPriceWithVat: value ?? 0 })} value={line.unitPriceWithVat} />
                           {line.vatRate ? <small className="sq-muted">VAT {Math.round(line.vatRate * 100)}%</small> : null}
                         </td>
                         <td className="num">{money(line.totalWithVat)}</td>

@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { assignLineAction, setPurchaseStatusAction, updateLineAction } from "@/app/(protected)/supplies/quarter-actions";
 import { MatchSelect } from "@/components/supply-quarter/match-select";
+import { MoneyInput } from "@/components/money-input";
 
 export type AdjustLine = {
   id: string;
@@ -40,7 +41,7 @@ const qty = (value: number) => Number(value.toFixed(2)).toLocaleString("vi-VN");
 function MatchedLine({ line, options }: { line: AdjustLine; options: Option[] }) {
   const router = useRouter();
   const [quantity, setQuantity] = useState(String(line.quantity));
-  const [price, setPrice] = useState(String(line.price));
+  const [price, setPrice] = useState<number | null>(line.price);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const changed = Number(quantity) !== line.quantity || Number(price) !== line.price;
@@ -48,7 +49,7 @@ function MatchedLine({ line, options }: { line: AdjustLine; options: Option[] })
     <tr>
       <td><strong>{line.name}</strong><small className="sq-muted">{line.invoiceLabel}</small></td>
       <td className="num"><input aria-label="Số lượng" className="sq-input-num" min={0} onChange={(event) => setQuantity(event.target.value)} step="any" type="number" value={quantity} /></td>
-      <td className="num"><input aria-label="Đơn giá gồm thuế" className="sq-input-money" min={0} onChange={(event) => setPrice(event.target.value)} step="any" type="number" value={price} /></td>
+      <td className="num"><MoneyInput aria-label="Đơn giá gồm thuế" className="sq-input-money" onValueChange={setPrice} value={price} /></td>
       <td className="num">{money(Number(quantity) * Number(price))}</td>
       <td>
         {changed ? (

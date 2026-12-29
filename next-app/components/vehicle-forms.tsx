@@ -18,6 +18,7 @@ import { AppModal, ModalTrigger } from "@/components/app-modal";
 import { ActionStateToast, ActionSuccessBoundary, ActionSuccessContext, useActionToast } from "@/components/action-toast";
 import { PdfInvoicePicker } from "@/components/pdf-invoice-picker";
 import { WorkbookFilePicker } from "@/components/workbook-file-picker";
+import { MoneyInput } from "@/components/money-input";
 
 const initialState: VehicleActionState = {};
 const initialImportState: VehicleImportState = {};
@@ -189,7 +190,7 @@ export function InspectionForm({
         <label className="span-2">Xe *<VehicleSelect defaultValue={initial?.vehicle_id} vehicles={vehicles} /></label>
         <label>Ngày đăng kiểm *<input defaultValue={initial?.inspection_date ?? ""} name="inspection_date" type="date" required /></label>
         <label>Ngày hết hạn *<input defaultValue={initial?.expires_on ?? ""} name="expires_on" type="date" required /></label>
-        <label>Chi phí<input name="cost" type="number" min={0} defaultValue={initial?.cost ?? 0} /></label>
+        <label>Chi phí<MoneyInput defaultValue={initial?.cost ?? 0} name="cost" /></label>
         <label>Nhắc trước (ngày)<input name="reminder_days" type="number" min={1} max={180} defaultValue={initial?.reminder_days ?? 30} /></label>
         <label>Số giấy chứng nhận<input defaultValue={initial?.certificate_number ?? ""} name="certificate_number" maxLength={100} /></label>
         <label>Trung tâm đăng kiểm<input defaultValue={initial?.inspection_center ?? ""} name="inspection_center" maxLength={200} /></label>
@@ -227,7 +228,7 @@ export function RepairForm({ vehicles, maintenanceTypes, initial }: { vehicles: 
         <label>Hình thức *<VehicleSettingSelect defaultValue={initial?.service_type ?? maintenanceTypes[0]?.value ?? ""} name="service_type" options={maintenanceTypes} placeholder="Chọn hình thức" /></label>
         <label className="span-3">Nội dung *<textarea defaultValue={initial?.description ?? ""} name="description" rows={3} required maxLength={3000} /></label>
         <label>Số km<input defaultValue={initial?.odometer_km ?? ""} name="odometer_km" type="number" min={0} /></label>
-        <label>Chi phí<input name="vat_amount" type="number" min={0} defaultValue={initial?.vat_amount ?? 0} /></label>
+        <label>Chi phí<MoneyInput defaultValue={initial?.vat_amount ?? 0} name="vat_amount" /></label>
         <label>Đơn vị thực hiện<input defaultValue={initial?.vendor ?? ""} name="vendor" maxLength={200} /></label>
         <label>Số hóa đơn<input defaultValue={initial?.invoice_number ?? ""} name="invoice_number" maxLength={100} /></label>
         <PdfInvoicePicker existingFileName={initial?.invoice_file_name} />
@@ -251,7 +252,7 @@ export function FuelForm({ vehicles, initial }: { vehicles: VehicleOption[]; ini
         <label>Số lít *<input defaultValue={initial?.liters ?? ""} name="liters" type="number" min="0.001" step="0.001" required /></label>
         <label>Số km từ<input defaultValue={initial?.odometer_from ?? ""} name="odometer_from" type="number" min={0} /></label>
         <label>Số km đến<input defaultValue={initial?.odometer_to ?? ""} name="odometer_to" type="number" min={0} /></label>
-        <label>Chi phí<input name="amount" type="number" min={0} defaultValue={initial?.amount ?? 0} /></label>
+        <label>Chi phí<MoneyInput defaultValue={initial?.amount ?? 0} name="amount" /></label>
         <label>Người mua / tài xế<input defaultValue={initial?.purchaser ?? ""} name="purchaser" maxLength={160} /></label>
         <PdfInvoicePicker existingFileName={initial?.invoice_file_name} />
         <label className="span-3">Ghi chú<textarea defaultValue={initial?.note ?? ""} name="note" rows={3} maxLength={3000} /></label>
@@ -289,7 +290,7 @@ export function InsuranceForm({
         <label>Số giấy chứng nhận<input defaultValue={initial?.certificate_number ?? ""} name="certificate_number" maxLength={120} /></label>
         <label>Ngày bắt đầu *<input defaultValue={initial?.starts_on ?? ""} name="starts_on" type="date" required /></label>
         <label>Ngày kết thúc *<input defaultValue={initial?.expires_on ?? ""} name="expires_on" type="date" required /></label>
-        <label>Chi phí<input defaultValue={initial?.cost ?? 0} name="cost" type="number" min={0} /></label>
+        <label>Chi phí<MoneyInput defaultValue={initial?.cost ?? 0} name="cost" /></label>
         <label>Nhắc trước (ngày)<input defaultValue={initial?.reminder_days ?? 30} name="reminder_days" type="number" min={1} max={365} /></label>
         <PdfInvoicePicker existingFileName={initial?.invoice_file_name} fieldName="insurance_invoice_pdf" label="Hóa đơn bảo hiểm PDF" />
         <PdfInvoicePicker existingFileName={initial?.certificate_file_name} fieldName="insurance_certificate_pdf" label="Giấy chứng nhận bảo hiểm PDF" />

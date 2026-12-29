@@ -32,6 +32,7 @@ import {
   type ItTextSource,
 } from "@/lib/it-cost-documents";
 import { formatMoney } from "@/lib/format";
+import { MoneyInput } from "@/components/money-input";
 
 type Compare = Awaited<ReturnType<typeof compareItDocument>>;
 export function ItDocumentImport({
@@ -416,19 +417,9 @@ export function ItDocumentImport({
                     </label>
                     <label>
                       Tổng tiền chứng từ
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={draft.total_amount ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            total_amount:
-                              e.target.value === ""
-                                ? null
-                                : Number(e.target.value),
-                          })
-                        }
+                      <MoneyInput
+                        value={draft.total_amount}
+                        onValueChange={(total_amount) => patch({ total_amount })}
                       />
                     </label>
                   </div>

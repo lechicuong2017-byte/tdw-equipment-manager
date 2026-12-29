@@ -15,6 +15,7 @@ import {
   addMonthsMinusDay, nameKey, nextDay, parseItInvoice, serviceNameOf, type ItInvoice, type ItInvoiceLine,
 } from "@/lib/it-invoice-parser";
 import { formatDate, formatMoney } from "@/lib/format";
+import { MoneyInput } from "@/components/money-input";
 
 type Item = {
   id: string; requestId: string; file: File; url: string; hash: string;
@@ -259,8 +260,6 @@ const badge = (item: Item) => {
   if (blockers(item).length) return ["status-pill--retiring", "Cần bổ sung"];
   return undated(item) ? ["status-pill--attention", "Chưa có ngày hạn"] : ["status-pill--active", "Sẵn sàng"];
 };
-const numeric = (v: number) => (Number.isFinite(v) ? v : "");
-const toNumber = (v: string) => (v === "" ? NaN : Number(v));
 
 function InvoiceCard({ item, busy, categories, services, periods, onRemove, onItem, onInvoice, onLine }: {
   item: Item; busy: boolean; categories: ItCategory[]; services: ItService[]; periods: ItPeriod[];
@@ -383,9 +382,9 @@ function InvoiceCard({ item, busy, categories, services, periods, onRemove, onIt
                 {item.expanded ? (
                   <div className="it-fields it-line-fields it-invoice-more">
                     <label className="it-span">Nội dung<textarea value={l.description} maxLength={2000} onChange={(e) => onLine(n, { description: e.target.value })} /></label>
-                    <label>Trước thuế<input type="number" min="0" step="0.01" value={numeric(l.amount_before_tax)} onChange={(e) => onLine(n, { amount_before_tax: toNumber(e.target.value) })} /></label>
-                    <label>VAT<input type="number" min="0" step="0.01" value={numeric(l.tax_amount)} onChange={(e) => onLine(n, { tax_amount: toNumber(e.target.value) })} /></label>
-                    <label>Sau thuế<input type="number" min="0" step="0.01" value={numeric(l.amount_after_tax)} onChange={(e) => onLine(n, { amount_after_tax: toNumber(e.target.value) })} /></label>
+                    <label>Trước thuế<MoneyInput value={l.amount_before_tax} onValueChange={(value) => onLine(n, { amount_before_tax: value ?? NaN })} /></label>
+                    <label>VAT<MoneyInput value={l.tax_amount} onValueChange={(value) => onLine(n, { tax_amount: value ?? NaN })} /></label>
+                    <label>Sau thuế<MoneyInput value={l.amount_after_tax} onValueChange={(value) => onLine(n, { amount_after_tax: value ?? NaN })} /></label>
                   </div>
                 ) : null}
               </div>
@@ -399,7 +398,7 @@ function InvoiceCard({ item, busy, categories, services, periods, onRemove, onIt
               <label>Ký hiệu<input value={invoice.series} maxLength={50} onChange={(e) => onInvoice({ series: e.target.value })} /></label>
               <label>Ngày hóa đơn<input type="date" value={invoice.issued_on} onChange={(e) => onInvoice({ issued_on: e.target.value })} /></label>
               <label>Số hợp đồng<input value={invoice.reference} maxLength={200} onChange={(e) => onInvoice({ reference: e.target.value })} /></label>
-              <label>Tổng thanh toán<input type="number" min="0" step="0.01" value={invoice.total_amount ?? ""} onChange={(e) => onInvoice({ total_amount: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+              <label>Tổng thanh toán<MoneyInput value={invoice.total_amount} onValueChange={(total_amount) => onInvoice({ total_amount })} /></label>
             </div>
           ) : null}
           <div className="it-invoice-pay">
