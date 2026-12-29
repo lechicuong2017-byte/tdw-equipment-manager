@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppIcon } from "@/components/app-icon";
+import { NewAssetPurchases, type PurchasedAsset } from "@/components/new-asset-purchases";
 import { PageHeader } from "@/components/page-header";
 import { SectionTabs } from "@/components/section-tabs";
 import { can, requireAccess } from "@/lib/auth";
@@ -11,17 +12,19 @@ import {
   statusTone,
   vietnamToday,
 } from "@/lib/format";
+import { parsePurchaseYear, purchaseYearFilter, purchaseYearOptions } from "@/lib/asset-purchases";
 import type { Asset, DashboardStats } from "@/lib/types";
 
 export const metadata = { title: "Tổng quan" };
 
 const dashboardTabs = [
   { key: "recent", label: "Cập nhật gần đây", icon: "timeline", href: "/dashboard" },
+  { key: "purchases", label: "Mua mới trong năm", icon: "value", href: "/dashboard?tab=purchases" },
   { key: "status", label: "Phân bổ trạng thái", icon: "health", href: "/dashboard?tab=status" },
   { key: "components", label: "Linh kiện", icon: "component", href: "/dashboard?tab=components" },
 ] as const;
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ tab?: string; year?: string }> }) {
   const params = await searchParams;
   const tab = (dashboardTabs.find((item) => item.key === params.tab) ?? dashboardTabs[0]).key;
   const { supabase, access } = await requireAccess();
@@ -59,6 +62,32 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     Asset,
     "id" | "asset_kind" | "asset_code" | "asset_name" | "status" | "location" | "total_price" | "updated_at"
   >[];
+
+  const purchaseYear = parsePurchaseYear(params.year, currentYear);
+  const [{ data: purchasedAssets }, { data: purchaseYears }, { data: assetSettings }] = tab === "purchases"
+    ? await Promise.all([
+        supabase
+          .from("assets")
+          .select(
+            "id, asset_kind, asset_code, asset_name, asset_type, status, location, quantity, total_price, purchase_date, departments(name)",
+          )
+          .is("deleted_at", null)
+          .neq("status", "DA_THANH_LY")
+          .or(purchaseYearFilter(purchaseYear))
+          .order("purchase_date", { ascending: false, nullsFirst: false })
+          .order("asset_code"),
+        supabase
+          .from("assets")
+          .select("purchase_year, purchase_date")
+          .is("deleted_at", null)
+          .neq("status", "DA_THANH_LY"),
+        supabase
+          .from("settings")
+          .select("setting_value, display_name")
+          .in("setting_type", ["asset_type", "status"]),
+      ])
+    : [{ data: [] }, { data: [] }, { data: [] }];
+
   return (
     <>
       <PageHeader
@@ -94,15 +123,26 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <strong>{formatNumber(stats.needs_attention)}</strong>
           <small>Cần kiểm tra hoặc xuống cấp</small>
         </article>
-        <article className="metric-card metric-tone-violet">
+        <Link className="metric-card metric-card--link metric-tone-violet" href="/dashboard?tab=purchases" scroll={false}>
           <span className="metric-icon"><AppIcon name="value" /></span>
           <p>Giá trị mua sắm</p>
           <strong className="metric-money">{formatMoney(stats.current_year_asset_value)}</strong>
-          <small>Năm {currentYear} · {formatNumber(stats.current_year_asset_count)} tài sản</small>
-        </article>
+          <small>Năm {currentYear} · {formatNumber(stats.current_year_asset_count)} tài sản →</small>
+        </Link>
       </section>
 
-      <SectionTabs active={tab} label="Mục tổng quan" tabs={[...dashboardTabs]} />
+      <SectionTabs active={tab} label="Mục tổng quan" tabs={dashboardTabs.map((item) => item.key === "purchases"
+        ? { ...item, count: stats.current_year_asset_count }
+        : item)} />
+
+      {tab === "purchases" ? (
+        <NewAssetPurchases
+          assets={(purchasedAssets ?? []) as PurchasedAsset[]}
+          labels={new Map((assetSettings ?? []).map((item) => [item.setting_value, item.display_name]))}
+          year={purchaseYear}
+          years={purchaseYearOptions(purchaseYears ?? [], currentYear, purchaseYear)}
+        />
+      ) : null}
 
       {tab === "components" ? <section className="metric-grid metric-grid-components" aria-label="Chỉ số linh kiện">
         <article className="metric-card metric-tone-blue">

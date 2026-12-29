@@ -5,6 +5,8 @@ import { callRpc } from "@/lib/db/rpc";
 import { loadAccessContext } from "@/lib/db/client";
 import { PolicyFragments } from "@/lib/db/policy-fragments";
 import { getPool } from "@/lib/db/pool";
+import { purchaseYearFilter } from "@/lib/asset-purchases";
+import { vietnamToday } from "@/lib/format";
 
 const ADMIN = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
@@ -156,6 +158,16 @@ await test("RPC thống kê dashboard (theo quyền)", async () => {
   assert.equal(a.error, null, a.error?.message);
   assert.ok((a.data as any).total_assets > (u.data as any).total_assets);
   assert.equal(typeof (a.data as any).by_status, "object");
+});
+await test("Danh sách mua mới trong năm khớp số liệu dashboard", async () => {
+  const year = Number(vietnamToday().slice(0, 4));
+  for (const client of [admin, user]) {
+    const stats = (await client.rpc("get_dashboard_stats")).data as any;
+    const r = await client.from("assets").select("id, total_price").is("deleted_at", null).neq("status", "DA_THANH_LY").or(purchaseYearFilter(year));
+    assert.equal(r.error, null, r.error?.message);
+    assert.equal(r.data!.length, stats.current_year_asset_count);
+    assert.equal((r.data as any[]).reduce((sum, a) => sum + Number(a.total_price), 0), stats.current_year_asset_value);
+  }
 });
 await test("Xe: tạo đăng kiểm rồi gia hạn", async () => {
   const ins = await admin.from("vehicle_inspections").insert({ vehicle_id: "b1111111-1111-4111-8111-111111111111", inspection_date: "2025-12-01", expires_on: "2026-12-01", cost: 340000, reminder_days: 30 }).select("id").single();

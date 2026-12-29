@@ -1596,6 +1596,48 @@ input[type="checkbox"] {
   position: relative;
 }
 
+.metric-card--link {
+  color: inherit;
+  display: block;
+  text-decoration: none;
+  transition: box-shadow 150ms ease;
+}
+
+.metric-card--link:hover,
+.metric-card--link:focus-visible {
+  box-shadow: 0 10px 24px rgba(15, 37, 55, 0.12);
+}
+
+.asset-year-filter label {
+  align-items: center;
+  display: flex;
+  gap: 0.6rem;
+}
+
+.asset-year-filter label > span {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.asset-purchase-summary {
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+}
+
+.asset-year-filter select {
+  min-height: 38px;
+  min-width: 110px;
+  padding: 0 2rem 0 0.75rem;
+}
+
+.asset-purchase-table tfoot td {
+  background: var(--surface-muted);
+  border-bottom: 0;
+  font-weight: 750;
+}
+
 .metric-card:not(.metric-primary)::after {
   background: radial-gradient(circle, var(--metric-soft) 0, transparent 70%);
   content: "";
