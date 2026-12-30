@@ -6111,6 +6111,10 @@ a.bk-file:hover { border-color: var(--brand); transform: translateY(-1px); }
 .sq-summary-item--extra strong { color: #5a44a3; }
 .sq-filters { align-items: end; display: grid; gap: 0.6rem; grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(120px, 1fr)) auto auto; }
 .sq-filters label { display: grid; gap: 0.3rem; }
+.sq-filters--proposals { grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(150px, 1fr)) auto auto; }
+.sq-filters--purchases { grid-template-columns: minmax(180px, 1.4fr) repeat(3, minmax(120px, 1fr)) auto auto; }
+.sq-category-tabs { scroll-margin-top: 1rem; }
+.sq-panel .sq-category-tabs { box-shadow: none; margin-bottom: 0; }
 .sq-segment { background: var(--surface-muted); border-radius: 12px; display: inline-flex; gap: 0.2rem; padding: 0.25rem; }
 .sq-segment a, .sq-segment button { background: transparent; border: 0; border-radius: 9px; color: var(--ink-soft); cursor: pointer; font-size: 0.82rem; font-weight: 700; padding: 0.4rem 0.85rem; text-decoration: none; }
 .sq-segment .is-active { background: var(--surface); box-shadow: 0 2px 8px rgba(15,37,55,0.1); color: var(--ink); }
@@ -6149,13 +6153,13 @@ a.bk-file:hover { border-color: var(--brand); transform: translateY(-1px); }
 td.sq-up, td.sq-down { display: table-cell; font-size: 0.84rem; font-weight: 700; }
 @media (max-width: 1200px) {
   .sq-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sq-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sq-filters, .sq-filters--proposals, .sq-filters--purchases { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sq-overview-grid, .sq-price-layout { grid-template-columns: 1fr; }
   .sq-import-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sq-import-controls .sq-file { grid-column: 1 / -1; }
 }
 @media (max-width: 700px) {
-  .sq-summary, .sq-filters { grid-template-columns: 1fr 1fr; }
+  .sq-summary, .sq-filters, .sq-filters--proposals, .sq-filters--purchases { grid-template-columns: 1fr 1fr; }
   .sq-period { justify-content: flex-start; }
 }
 .sq-table td:first-child strong { display: inline-block; min-width: 200px; }

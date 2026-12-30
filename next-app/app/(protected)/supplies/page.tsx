@@ -5,6 +5,7 @@ import { AppIcon, type AppIconName } from "@/components/app-icon";
 import { ConfirmAction } from "@/components/app-modal";
 import { ListPagination, parsePage } from "@/components/list-pagination";
 import { PageHeader } from "@/components/page-header";
+import { activeCategory, CategoryTabs, OtherCategoryHint } from "@/components/supply-quarter/category-tabs";
 import { InvoiceImport } from "@/components/supply-quarter/invoice-import";
 import { MatchSelect } from "@/components/supply-quarter/match-select";
 import { PriceCompare } from "@/components/supply-quarter/price-compare";
@@ -12,7 +13,7 @@ import { ItemSummaryTable } from "@/components/supply-quarter/item-summary";
 import { CostReportTable } from "@/components/supply-quarter/cost-report";
 import { ProposalImport } from "@/components/supply-quarter/proposal-import";
 import { can, requireAccess } from "@/lib/auth";
-import { categoryLabels, purchaseStatusLabels, type SupplyCategory } from "@/lib/supply-quarter/db";
+import { categoryLabels, purchaseStatusLabels, type PurchaseStatus, type SupplyCategory } from "@/lib/supply-quarter/db";
 import { parseCostPeriod } from "@/lib/supply-quarter/cost-report";
 import { family, foldText, rankCandidates, similarity } from "@/lib/supply-quarter/matching";
 import { AddInvoiceLine, AddProposalLine, InvoiceHeaderEdit, InvoiceLineActions, ProposalLineActions } from "@/components/supply-quarter/line-editors";
@@ -89,6 +90,8 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
     .sort((a, b) => b.year - a.year || b.quarter - a.quarter);
   const meta = sections.find((item) => item.key === section)!;
   const periodHref = (target: { year: number; quarter: number }, extra = "") => `/supplies?section=${section}&year=${target.year}&quarter=${target.quarter}${extra}`;
+  // Hai mục có tab VPP / DCVS: đổi quý vẫn ở đúng tab đang xem.
+  const requestedCategory = (section === "proposals" || section === "purchases") && (params.cat === "VPP" || params.cat === "DCVS") ? params.cat : undefined;
 
   const header = (
     <PageHeader
@@ -125,13 +128,14 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
       <div className="sq-period">
         <div className="sq-period-links" aria-label="Chọn quý">
           {periodOptions.slice(0, 6).map((item) => (
-            <Link aria-current={item.year === year && item.quarter === quarter ? "page" : undefined} className={item.year === year && item.quarter === quarter ? "is-active" : ""} href={periodHref(item)} key={`${item.year}-${item.quarter}`}>
+            <Link aria-current={item.year === year && item.quarter === quarter ? "page" : undefined} className={item.year === year && item.quarter === quarter ? "is-active" : ""} href={periodHref(item, requestedCategory ? `&cat=${requestedCategory}` : "")} key={`${item.year}-${item.quarter}`}>
               Q{item.quarter}/{item.year}
             </Link>
           ))}
         </div>
         <form action="/supplies" className="sq-period-form">
           <input name="section" type="hidden" value={section} />
+          {requestedCategory ? <input name="cat" type="hidden" value={requestedCategory} /> : null}
           <select aria-label="Quý" defaultValue={quarter} name="quarter">{[1, 2, 3, 4].map((item) => <option key={item} value={item}>Quý {item}</option>)}</select>
           <select aria-label="Năm" defaultValue={year} name="year">{Array.from({ length: 6 }, (_, index) => currentQuarter().year + 1 - index).map((item) => <option key={item}>{item}</option>)}</select>
           <button className="secondary-button" type="submit">Xem</button>
@@ -283,6 +287,28 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
 
   // ---------- Đề xuất ----------
   if (section === "proposals") {
+    const search = String(params.q ?? "").trim().slice(0, 80);
+    const needle = foldText(search);
+    const deptFilter = String(params.dept ?? "");
+    const statusFilter = params.status && params.status in purchaseStatusLabels ? (params.status as PurchaseStatus) : "";
+    const hasFilter = Boolean(search || deptFilter || statusFilter);
+    const linesOf = (category: SupplyCategory) => proposals.filter((proposal) => proposal.category === category).flatMap((proposal) => proposal.lines);
+    const matches = (line: (typeof proposals)[number]["lines"][number]) =>
+      (!needle || foldText(line.name).includes(needle))
+      && (!deptFilter || line.allocations.some((item) => item.department === deptFilter && (item.qty > 0 || item.requested > 0)))
+      && (!statusFilter || line.purchaseStatus === statusFilter);
+    const totals = { VPP: linesOf("VPP").length, DCVS: linesOf("DCVS").length };
+    const counts = { VPP: linesOf("VPP").filter(matches).length, DCVS: linesOf("DCVS").filter(matches).length };
+    const category = activeCategory(params.cat, counts, totals);
+    const departments = [...new Set(proposals.flatMap((proposal) => proposal.lines).flatMap((line) => line.allocations.map((item) => item.department)))].sort();
+    const categoryHref = (target: SupplyCategory) => {
+      const query = new URLSearchParams({ section, year: String(year), quarter: String(quarter), cat: target });
+      if (search) query.set("q", search);
+      if (deptFilter) query.set("dept", deptFilter);
+      if (statusFilter) query.set("status", statusFilter);
+      return `/supplies?${query.toString()}`;
+    };
+    const shown = proposals.filter((proposal) => proposal.category === category);
     return (
       <>
         {header}
@@ -294,7 +320,11 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
             <ProposalImport defaultQuarter={quarter} defaultYear={year} existing={existingKeys} />
           </section>
         ) : null}
-        {proposals.length ? proposals.map((proposal) => {
+        <div id="proposals">
+          <CategoryTabs active={category} counts={counts} href={categoryHref} />
+        </div>
+        {shown.length ? shown.map((proposal) => {
+          const lines = proposal.lines.filter(matches);
           const deptTotals = new Map<string, { items: number; cost: number }>();
           for (const line of proposal.lines) for (const allocation of line.allocations) {
             const entry = deptTotals.get(allocation.department) ?? { items: 0, cost: 0 };
@@ -325,11 +355,27 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                   <span className="sq-chip sq-chip--lg" key={department}><strong>{department}</strong> {value.items} mặt hàng · {money(value.cost)} đ</span>
                 ))}
               </div>
+              <form action="/supplies#proposals" className="sq-filters sq-filters--proposals" key={`${category}|${search}|${deptFilter}|${statusFilter}`}>
+                <input name="section" type="hidden" value="proposals" />
+                <input name="year" type="hidden" value={year} />
+                <input name="quarter" type="hidden" value={quarter} />
+                <input name="cat" type="hidden" value={category} />
+                <label><span>Tìm mặt hàng</span><input defaultValue={search} name="q" placeholder="Tên hàng…" type="search" /></label>
+                <label><span>Bộ phận</span>
+                  <select defaultValue={deptFilter} name="dept"><option value="">Tất cả bộ phận</option>{departments.map((item) => <option key={item}>{item}</option>)}</select>
+                </label>
+                <label><span>Tình trạng</span>
+                  <select defaultValue={statusFilter} name="status"><option value="">Tất cả</option>{Object.entries(purchaseStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+                </label>
+                <button className="secondary-button" type="submit">Lọc</button>
+                {hasFilter ? <Link className="text-button" href={periodHref({ year, quarter }, `&cat=${category}`)} scroll={false}>Xoá lọc</Link> : null}
+              </form>
+              {hasFilter ? <p className="sq-muted">{lines.length} / {proposal.lines.length} mặt hàng · dự kiến {money(lines.reduce((sum, line) => sum + line.estCost, 0))} đ</p> : null}
               <div className="table-wrap">
                 <table className="sq-table">
                   <thead><tr><th>#</th><th>Tên hàng</th><th>ĐVT</th><th className="num">Đề xuất</th><th className="num">Tồn</th><th className="num">Đặt mua</th><th>Bộ phận</th><th className="num">Đơn giá</th><th className="num">Dự kiến</th><th>Ghi chú</th>{canImport ? <th /> : null}</tr></thead>
                   <tbody>
-                    {proposal.lines.map((line) => (
+                    {lines.map((line) => (
                       <tr className={line.purchaseStatus !== "buy" ? "is-skipped" : ""} key={line.id}>
                         <td>{line.lineNo}</td>
                         <td>
@@ -357,12 +403,13 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                         {canImport ? <td><ProposalLineActions canDelete={canDelete} line={line} proposalId={proposal.id} /></td> : null}
                       </tr>
                     ))}
+                    {!lines.length ? <tr><td className="sq-empty" colSpan={canImport ? 11 : 10}>{hasFilter ? "Không có mặt hàng khớp bộ lọc." : "Phiếu chưa có mặt hàng."}<OtherCategoryHint active={category} counts={counts} href={categoryHref} /></td></tr> : null}
                   </tbody>
                 </table>
               </div>
             </section>
           );
-        }) : <section className="panel sq-panel"><p className="sq-empty">Quý {quarter}/{year} chưa có đề xuất.</p></section>}
+        }) : <section className="panel sq-panel"><p className="sq-empty">Quý {quarter}/{year} chưa có đề xuất {categoryLabels[category].toLowerCase()}.<OtherCategoryHint active={category} counts={counts} href={categoryHref} /></p></section>}
       </>
     );
   }
@@ -371,7 +418,6 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   const [{ batches, invoices }, context] = await Promise.all([getInvoices(year, quarter), matchCandidates(year, quarter)]);
   const options = context.candidates.map((item) => ({ id: item.id, name: item.name, category: item.category ?? "VPP" }));
   const view = params.view === "dept" ? "dept" : params.view === "invoices" ? "invoices" : "items";
-  const catFilter = params.cat === "VPP" || params.cat === "DCVS" ? (params.cat as SupplyCategory) : "";
   const deptFilter = String(params.dept ?? "");
   const statusFilter = String(params.status ?? "");
   const search = String(params.q ?? "").trim().slice(0, 80);
@@ -379,28 +425,47 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
   const sellers = [...new Set(invoices.map((invoice) => invoice.sellerName).filter(Boolean))].sort();
   const needle = foldText(search);
 
-  const rows = recon.rows.filter((row) =>
-    (!catFilter || row.line.category === catFilter)
-    && (!deptFilter || row.departments.some((dept) => dept.department === deptFilter))
+  const matchedRows = recon.rows.filter((row) =>
+    (!deptFilter || row.departments.some((dept) => dept.department === deptFilter))
     && (!statusFilter || (statusFilter === "short" ? row.status === "short" || row.status === "none" : statusFilter === "skip" ? isSkipped(row.status) : row.status === statusFilter))
     && (!needle || foldText(row.line.name).includes(needle))
     && (!sellerFilter || row.sellers.includes(sellerFilter)));
-  const extras = recon.extras.filter((line) => (!needle || foldText(line.name).includes(needle)) && (!sellerFilter || line.invoice.sellerName === sellerFilter) && (!statusFilter || statusFilter === "extra") && !catFilter && !deptFilter);
-  const deptRows = recon.rows.flatMap((row) => row.departments.map((dept) => ({ row, dept })))
-    .filter(({ row, dept }) => (!catFilter || row.line.category === catFilter) && (!deptFilter || dept.department === deptFilter)
+  const extras = recon.extras.filter((line) => (!needle || foldText(line.name).includes(needle)) && (!sellerFilter || line.invoice.sellerName === sellerFilter) && (!statusFilter || statusFilter === "extra") && !deptFilter);
+  const matchedDeptRows = recon.rows.flatMap((row) => row.departments.map((dept) => ({ row, dept })))
+    .filter(({ row, dept }) => (!deptFilter || dept.department === deptFilter)
       && (!statusFilter || (statusFilter === "short" ? dept.status === "short" || dept.status === "none" : statusFilter === "skip" ? isSkipped(dept.status) : dept.status === statusFilter))
       && (!needle || foldText(row.line.name).includes(needle)))
     .sort((a, b) => a.dept.department.localeCompare(b.dept.department) || a.row.line.lineNo - b.row.line.lineNo);
+  const countIn = (category: SupplyCategory, items: { line: { category: SupplyCategory } }[]) => items.filter((item) => item.line.category === category).length;
+  const categoryTotals = { VPP: countIn("VPP", recon.rows), DCVS: countIn("DCVS", recon.rows) };
+  // Hàng ngoài đề xuất chưa thuộc loại nào nên hiện ở cả hai tab; khi chỉ lọc nhóm này, tab đếm tổng mặt hàng.
+  const matchedForTabs = view === "dept" ? matchedDeptRows.map(({ row }) => row) : matchedRows;
+  const categoryCounts = statusFilter === "extra" ? categoryTotals : { VPP: countIn("VPP", matchedForTabs), DCVS: countIn("DCVS", matchedForTabs) };
+  const catFilter = activeCategory(params.cat, categoryCounts, categoryTotals);
+  const rows = matchedRows.filter((row) => row.line.category === catFilter);
+  const deptRows = matchedDeptRows.filter(({ row }) => row.line.category === catFilter);
+  // Hoá đơn có thể gồm cả hai loại nên phần Hoá đơn vẫn xem chung cả quý.
+  const byInvoice = view === "invoices";
+  const summaryRows = byInvoice ? recon.rows : recon.rows.filter((row) => row.line.category === catFilter);
+  const summary = {
+    items: summaryRows.length,
+    enough: summaryRows.filter((row) => row.status === "enough").length,
+    short: summaryRows.filter((row) => row.status === "short" || row.status === "none").length,
+    over: summaryRows.filter((row) => row.status === "over").length,
+    skipped: summaryRows.filter((row) => isSkipped(row.status)).length,
+    spent: byInvoice ? recon.totals.spent : summaryRows.reduce((sum, row) => sum + row.spent, 0),
+    estimated: summaryRows.filter((row) => !isSkipped(row.status)).reduce((sum, row) => sum + row.line.estCost, 0),
+  };
   const PAGE_SIZE = 25;
   const page = parsePage(params.page);
-  const pageParams: Record<string, string | undefined> = { section, year: String(year), quarter: String(quarter), view, cat: catFilter || undefined, dept: deptFilter || undefined, status: statusFilter || undefined, q: search || undefined, seller: sellerFilter || undefined, page: page > 1 ? String(page) : undefined };
+  const pageParams: Record<string, string | undefined> = { section, year: String(year), quarter: String(quarter), view, cat: catFilter, dept: deptFilter || undefined, status: statusFilter || undefined, q: search || undefined, seller: sellerFilter || undefined, page: page > 1 ? String(page) : undefined };
   const filterHref = (patch: Record<string, string | undefined>) => {
     const merged: Record<string, string | undefined> = { ...pageParams, page: undefined, ...patch };
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(merged)) if (value) query.set(key, value);
     return `/supplies?${query.toString()}#recon`;
   };
-  const hasFilter = Boolean(catFilter || deptFilter || statusFilter || search || sellerFilter);
+  const hasFilter = Boolean(deptFilter || statusFilter || search || sellerFilter);
   const list = view === "dept" ? deptRows : rows;
   const paged = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -473,25 +538,24 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
             <a className="secondary-button" href={`/api/supplies/quarter-report?year=${year}&quarter=${quarter}`}>Xuất Excel quý</a>
           </div>
         </div>
+        {byInvoice ? null : <CategoryTabs active={catFilter} counts={categoryCounts} href={(category) => filterHref({ cat: category }).replace("#recon", "")} />}
         <div className="sq-summary">
-          <Link className={`sq-summary-item ${!statusFilter ? "is-active" : ""}`} href={filterHref({ status: undefined })}><strong>{recon.totals.items}</strong><small>Mặt hàng</small></Link>
-          <Link className={`sq-summary-item sq-summary-item--enough ${statusFilter === "enough" ? "is-active" : ""}`} href={filterHref({ status: "enough" })}><strong>{recon.totals.enough}</strong><small>Đủ</small></Link>
-          <Link className={`sq-summary-item sq-summary-item--short ${statusFilter === "short" ? "is-active" : ""}`} href={filterHref({ status: "short" })}><strong>{recon.totals.short + recon.totals.none}</strong><small>Thiếu / chưa mua</small></Link>
-          <Link className={`sq-summary-item sq-summary-item--over ${statusFilter === "over" ? "is-active" : ""}`} href={filterHref({ status: "over" })}><strong>{recon.totals.over}</strong><small>Vượt</small></Link>
-          {recon.totals.skipped ? <Link className={`sq-summary-item sq-summary-item--skip ${statusFilter === "skip" ? "is-active" : ""}`} href={filterHref({ status: "skip" })}><strong>{recon.totals.skipped}</strong><small>Không mua / chưa duyệt</small></Link> : null}
+          <Link className={`sq-summary-item ${!statusFilter ? "is-active" : ""}`} href={filterHref({ status: undefined })}><strong>{summary.items}</strong><small>Mặt hàng</small></Link>
+          <Link className={`sq-summary-item sq-summary-item--enough ${statusFilter === "enough" ? "is-active" : ""}`} href={filterHref({ status: "enough" })}><strong>{summary.enough}</strong><small>Đủ</small></Link>
+          <Link className={`sq-summary-item sq-summary-item--short ${statusFilter === "short" ? "is-active" : ""}`} href={filterHref({ status: "short" })}><strong>{summary.short}</strong><small>Thiếu / chưa mua</small></Link>
+          <Link className={`sq-summary-item sq-summary-item--over ${statusFilter === "over" ? "is-active" : ""}`} href={filterHref({ status: "over" })}><strong>{summary.over}</strong><small>Vượt</small></Link>
+          {summary.skipped ? <Link className={`sq-summary-item sq-summary-item--skip ${statusFilter === "skip" ? "is-active" : ""}`} href={filterHref({ status: "skip" })}><strong>{summary.skipped}</strong><small>Không mua / chưa duyệt</small></Link> : null}
           <Link className={`sq-summary-item sq-summary-item--extra ${statusFilter === "extra" ? "is-active" : ""}`} href={filterHref({ status: "extra", view: "items" })}><strong>{recon.extras.length}</strong><small>Ngoài đề xuất</small></Link>
-          <div className="sq-summary-item"><strong>{money(recon.totals.spent)}</strong><small>Thực mua / {money(recon.totals.estimated)} dự kiến</small></div>
+          <div className="sq-summary-item"><strong>{money(summary.spent)}</strong><small>Thực mua / {money(summary.estimated)} dự kiến</small></div>
         </div>
 
-        <form action="/supplies" className="sq-filters">
+        <form action="/supplies#recon" className="sq-filters sq-filters--purchases" key={`${view}|${catFilter}|${search}|${deptFilter}|${statusFilter}|${sellerFilter}`}>
           <input name="section" type="hidden" value="purchases" />
+          <input name="cat" type="hidden" value={catFilter} />
           <input name="year" type="hidden" value={year} />
           <input name="quarter" type="hidden" value={quarter} />
           <input name="view" type="hidden" value={view} />
           <label><span>Tìm mặt hàng</span><input defaultValue={search} name="q" placeholder="Tên hàng…" type="search" /></label>
-          <label><span>Loại</span>
-            <select defaultValue={catFilter} name="cat"><option value="">Tất cả</option><option value="VPP">Văn phòng phẩm</option><option value="DCVS">Dụng cụ vệ sinh</option></select>
-          </label>
           <label><span>Bộ phận</span>
             <select defaultValue={deptFilter} name="dept"><option value="">Tất cả bộ phận</option>{allDepartments.map((item) => <option key={item}>{item}</option>)}</select>
           </label>
@@ -502,7 +566,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
             <select defaultValue={sellerFilter} name="seller"><option value="">Tất cả</option>{sellers.map((item) => <option key={item}>{item}</option>)}</select>
           </label>
           <button className="secondary-button" type="submit">Lọc</button>
-          {hasFilter ? <Link className="text-button" href={`/supplies?section=purchases&year=${year}&quarter=${quarter}&view=${view}#recon`}>Xoá lọc</Link> : null}
+          {hasFilter ? <Link className="text-button" href={`/supplies?section=purchases&year=${year}&quarter=${quarter}&view=${view}&cat=${catFilter}#recon`}>Xoá lọc</Link> : null}
         </form>
 
         <div className="sq-segment sq-segment--views" role="tablist">
@@ -539,7 +603,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                     </tr>
                   );
                 })}
-                {!paged.length ? <tr><td className="sq-empty" colSpan={9}>{recon.rows.length ? "Không có mặt hàng khớp bộ lọc." : "Chưa có đề xuất để đối chiếu."}</td></tr> : null}
+                {!paged.length ? <tr><td className="sq-empty" colSpan={9}>{recon.rows.length ? "Không có mặt hàng khớp bộ lọc." : "Chưa có đề xuất để đối chiếu."}<OtherCategoryHint active={catFilter} counts={categoryCounts} href={(category) => filterHref({ cat: category })} /></td></tr> : null}
               </tbody>
             </table>
           </div>
@@ -564,7 +628,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                     <td className="num">{dept.bought < dept.target ? <span className="sq-text-warn">{qty(dept.target - dept.bought)}</span> : "—"}</td>
                   </tr>
                 ))}
-                {!paged.length ? <tr><td className="sq-empty" colSpan={7}>Không có dữ liệu khớp bộ lọc.</td></tr> : null}
+                {!paged.length ? <tr><td className="sq-empty" colSpan={7}>Không có dữ liệu khớp bộ lọc.<OtherCategoryHint active={catFilter} counts={categoryCounts} href={(category) => filterHref({ cat: category })} /></td></tr> : null}
               </tbody>
             </table>
             <p className="sq-muted">Đủ/thiếu tính theo số sau duyệt. Khi mua thiếu, số đã mua được chia cho các bộ phận theo tỷ lệ số sau duyệt.</p>
@@ -578,7 +642,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
         {view === "items" && (statusFilter === "extra" || (!statusFilter && extras.length)) ? (
           <>
             <h3 className="sq-subhead">Mua ngoài đề xuất ({extras.length})</h3>
-            <p className="sq-muted">Ghép với mặt hàng đề xuất nếu đây là cùng một hàng — hệ thống nhớ cho các lần sau.</p>
+            <p className="sq-muted">Chưa rõ loại nên hiện ở cả hai tab. Ghép với mặt hàng đề xuất nếu đây là cùng một hàng — hệ thống nhớ cho các lần sau.</p>
             <div className="table-wrap">
               <table className="sq-table sq-table--compact">
                 <thead><tr><th>Hàng trên hoá đơn</th><th className="num">SL</th><th className="num">Đơn giá gồm thuế</th><th className="num">Thành tiền</th><th>Hoá đơn</th><th>Ghép với</th></tr></thead>

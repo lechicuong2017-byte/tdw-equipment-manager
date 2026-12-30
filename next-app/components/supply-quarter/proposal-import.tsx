@@ -116,7 +116,7 @@ export function ProposalImport({
       }
       setMessage(result.message ?? "Đã lưu.");
       setDraft(null);
-      router.push(`/supplies?section=proposals&year=${year}&quarter=${quarter}`);
+      router.push(`/supplies?section=proposals&year=${year}&quarter=${quarter}&cat=${category}`);
       router.refresh();
     });
   };
